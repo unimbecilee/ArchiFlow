@@ -85,7 +85,8 @@ func (s *EmailService) Enabled() bool {
 
 func (s *EmailService) Send(to, subject, body string) error {
 	if !s.enabled {
-		log.Printf("[email stub] to=%s subject=%s\n%s", to, subject, body)
+		// Ne jamais logger le corps (peut contenir mots de passe / tokens).
+		log.Printf("[email stub] to=%s subject=%s body_omitted=true chars=%d", to, subject, len(body))
 		return fmt.Errorf("smtp not configured")
 	}
 	msg := strings.Join([]string{

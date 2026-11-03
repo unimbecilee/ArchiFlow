@@ -96,6 +96,15 @@ func main() {
 	}
 	logger.Info("Database migrated successfully")
 
+	// Empty/NULL = legacy rows (pre-AV). Do not mass-flip active "pending" uploads —
+	// assertScanAllowsContent already applies a short grace window for those.
+	if res := db.Exec(`UPDATE documents SET scan_status = ? WHERE scan_status IS NULL OR scan_status = ''`,
+		models.ScanStatusClean); res.Error != nil {
+		logger.Warn("scan_status backfill skipped", zap.Error(res.Error))
+	} else if res.RowsAffected > 0 {
+		logger.Info("scan_status backfill applied", zap.Int64("rows", res.RowsAffected))
+	}
+
 	mgr, mgrErr := dbmigrate.New(db, migrations.All())
 	if mgrErr != nil {
 		logger.Fatal("Migration manager init failed", zap.Error(mgrErr))
@@ -227,7 +236,10 @@ func main() {
 		config.MinioClient,
 		cfg.MinioDocumentsBucket,
 	)
-	oidcService, _ := services.NewOIDCService(context.Background())
+	oidcService, oidcErr := services.NewOIDCService(context.Background())
+	if oidcErr != nil {
+		logger.Warn("OIDC unavailable", zap.Error(oidcErr))
+	}
 	scimService := services.NewSCIMService(userRepo)
 	authHandler := handlers.NewAuthHandler(authService, auditService)
 	shareHandler := handlers.NewShareHandler(shareService, auditService)
@@ -236,7 +248,7 @@ func main() {
 	scimHandler := handlers.NewSCIMHandler(scimService)
 	folderHandler := handlers.NewFolderHandler(folderService)
 	documentHandler := handlers.NewDocumentHandler(documentService, collaborationService, policyService, auditService)
-	retentionHandler := handlers.NewRetentionHandler(retentionService)
+	retentionHandler := handlers.NewRetentionHandler(retentionService, documentService, policyService)
 	uploadHandler := handlers.NewUploadHandler(uploadService)
 	uploadTokenHandler := handlers.NewUploadTokenHandler(uploadTokenService)
 	collaborationHandler := handlers.NewCollaborationHandler(collaborationService, auditService, policyService)
@@ -358,22 +370,21 @@ func main() {
 	protected.GET("/dashboard/stats", dashboardHandler.Stats)
 
 	protected.GET("/documents/my", documentHandler.ListMy)
-	protected.GET("/documents/search", documentHandler.Search, middleware.APIRateLimit())
+	searchMWs := []echo.MiddlewareFunc{middleware.APIRateLimit()}
 	if redisLimiter != nil {
-		protected.GET("/documents/search", documentHandler.Search,
-			middleware.APIRateLimit(),
-			redisLimiter.Middleware(middleware.RedisRateLimitConfig{
-				KeyPrefix: "search",
-				Rate:      30,
-				Burst:     60,
-				KeyFunc: func(c echo.Context) string {
-					if uid, ok := c.Get("userID").(uint); ok && uid > 0 {
-						return strconv.FormatUint(uint64(uid), 10)
-					}
-					return c.RealIP()
-				},
-			}))
+		searchMWs = append(searchMWs, redisLimiter.Middleware(middleware.RedisRateLimitConfig{
+			KeyPrefix: "search",
+			Rate:      30,
+			Burst:     60,
+			KeyFunc: func(c echo.Context) string {
+				if uid, ok := c.Get("userID").(uint); ok && uid > 0 {
+					return strconv.FormatUint(uint64(uid), 10)
+				}
+				return c.RealIP()
+			},
+		}))
 	}
+	protected.GET("/documents/search", documentHandler.Search, searchMWs...)
 	protected.GET("/documents/recent", documentHandler.ListRecent)
 	protected.GET("/documents/trash", documentHandler.ListTrash)
 	protected.POST("/documents/upload", documentHandler.Upload, middleware.UploadRateLimit())

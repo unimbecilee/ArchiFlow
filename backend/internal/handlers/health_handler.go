@@ -50,6 +50,8 @@ func (h *HealthHandler) Ready(c echo.Context) error {
 	if !strings.HasPrefix(checks["minio"], "ok") {
 		ready = false
 	}
+	// Meilisearch : informatif (recherche a un repli Postgres) — n'échoue pas le ready.
+	checks["meilisearch"] = h.checkMeili(ctx)
 
 	resp := map[string]any{"checks": checks}
 	if ready {
@@ -104,6 +106,29 @@ func (h *HealthHandler) checkMinio(ctx context.Context) string {
 	}
 	if !ok {
 		return "ko (bucket absent : " + h.bucket + ")"
+	}
+	return "ok"
+}
+
+func (h *HealthHandler) checkMeili(ctx context.Context) string {
+	host := strings.TrimSpace(os.Getenv("MEILISEARCH_HOST"))
+	if host == "" {
+		return "ok (non configuré)"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+"/health", nil)
+	if err != nil {
+		return "ko (" + err.Error() + ")"
+	}
+	if key := os.Getenv("MEILI_MASTER_KEY"); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "ko (" + err.Error() + ")"
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return "ko (HTTP " + res.Status + ")"
 	}
 	return "ok"
 }

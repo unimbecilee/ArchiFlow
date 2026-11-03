@@ -37,6 +37,19 @@ func NewDocumentHandler(
 	}
 }
 
+func contentErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, services.ErrScanPending):
+		return http.StatusLocked
+	case errors.Is(err, services.ErrScanInfected):
+		return http.StatusForbidden
+	case errors.Is(err, services.ErrStorageMissing):
+		return http.StatusNotFound
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 func (h *DocumentHandler) ensureDocAccess(c echo.Context, docID uint) error {
 	return h.ensureDocPolicy(c, docID, services.ActionRead)
 }
@@ -442,11 +455,7 @@ func (h *DocumentHandler) Download(c echo.Context) error {
 	}
 	reader, mime, filename, err := h.documentService.OpenContentByID(c.Request().Context(), id)
 	if err != nil {
-		status := http.StatusNotFound
-		if !errors.Is(err, services.ErrStorageMissing) {
-			status = http.StatusInternalServerError
-		}
-		return c.JSON(status, map[string]any{"success": false, "error": err.Error()})
+		return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
 	}
 	defer reader.Close()
 	h.auditDoc(c, "document.download", id)
@@ -478,24 +487,19 @@ func (h *DocumentHandler) Preview(c echo.Context) error {
 				"error":   "presigned preview URLs disabled in production",
 			})
 		}
-		doc, err := h.documentService.GetByID(id)
+		userID, _ := userIDFromContext(c)
+		url, err := h.documentService.PresignedPreviewURL(
+			c.Request().Context(), id, userID, isAdminFromContext(c),
+		)
 		if err != nil {
-			return c.JSON(http.StatusNotFound, map[string]any{"success": false, "error": "not found"})
-		}
-		url, err := config.PresignedGetURL(c.Request().Context(), doc.MinioBucket, doc.MinioObjectName)
-		if err != nil {
-			return c.JSON(http.StatusInternalServerError, map[string]any{"success": false, "error": err.Error()})
+			return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
 		}
 		return c.JSON(http.StatusOK, map[string]any{"success": true, "url": url})
 	}
 
 	reader, mime, filename, err := h.documentService.OpenContentByID(c.Request().Context(), id)
 	if err != nil {
-		status := http.StatusNotFound
-		if !errors.Is(err, services.ErrStorageMissing) {
-			status = http.StatusInternalServerError
-		}
-		return c.JSON(status, map[string]any{"success": false, "error": err.Error()})
+		return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
 	}
 	defer reader.Close()
 

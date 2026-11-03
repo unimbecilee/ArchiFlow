@@ -10,6 +10,7 @@ export type NavMenuEntry = {
 export type MenuAccessContext = {
   isAdmin: boolean;
   canWrite: boolean;
+  cellsEnabled: boolean;
 };
 
 export function canSeeMenuItem(
@@ -18,6 +19,7 @@ export function canSeeMenuItem(
 ): boolean {
   if (item.adminOnly && !ctx.isAdmin) return false;
   if (item.requiresWrite && !ctx.canWrite) return false;
+  if (item.requiresCells && !ctx.cellsEnabled) return false;
   return true;
 }
 
@@ -26,10 +28,12 @@ export function buildMenuAccessContext(
     role?: string;
     capabilities?: RoleCapabilities;
   } | null,
+  cellsEnabled = false,
 ): MenuAccessContext {
   return {
     isAdmin: user?.role === "admin",
     canWrite: user?.capabilities?.write_documents !== false,
+    cellsEnabled,
   };
 }
 

@@ -3,10 +3,15 @@
 import { ThemeProvider as NextThemesProvider } from "next-themes";
 import type { ComponentProps } from "react";
 
+type ThemeProviderProps = ComponentProps<typeof NextThemesProvider> & {
+  nonce?: string;
+};
+
 export function ThemeProvider({
   children,
+  nonce,
   ...props
-}: ComponentProps<typeof NextThemesProvider>) {
+}: ThemeProviderProps) {
   return (
     <NextThemesProvider
       attribute="class"
@@ -14,6 +19,7 @@ export function ThemeProvider({
       enableSystem
       enableColorScheme
       disableTransitionOnChange
+      nonce={nonce}
       {...props}
     >
       {children}

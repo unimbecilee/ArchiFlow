@@ -102,17 +102,8 @@ func (h *AuthHandler) Login(c echo.Context) error {
 }
 
 func (h *AuthHandler) RefreshToken(c echo.Context) error {
+	// Cookie HttpOnly uniquement — pas de refresh_token dans le corps JSON.
 	refreshToken := readRefreshTokenCookie(c)
-	if refreshToken == "" {
-		var req dto.RefreshRequest
-		if err := bindJSONOptionalStrict(c, &req); err != nil {
-			return c.JSON(http.StatusBadRequest, dto.ErrorResponse{
-				Success: false,
-				Message: "Invalid request body",
-			})
-		}
-		refreshToken = req.RefreshToken
-	}
 	if refreshToken == "" {
 		return c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
 			Success: false,

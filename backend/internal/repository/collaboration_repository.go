@@ -86,6 +86,10 @@ func (r *CollaborationRepository) DeleteComment(id uint) error {
 	return r.db.Delete(&models.DocumentComment{}, id).Error
 }
 
+func (r *CollaborationRepository) DeleteCommentReplies(parentID uint) error {
+	return r.db.Where("parent_id = ?", parentID).Delete(&models.DocumentComment{}).Error
+}
+
 func (r *CollaborationRepository) ListVersions(documentID uint) ([]models.DocumentVersion, error) {
 	var rows []models.DocumentVersion
 	err := r.db.Where("document_id = ?", documentID).Order("version_number DESC").Find(&rows).Error

@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"archiflow/backend/internal/config"
 	"archiflow/backend/internal/jobqueue"
@@ -113,6 +115,7 @@ func (s *DocumentService) Upload(ctx context.Context, in UploadDocumentInput) (*
 		ModifiedByID:    in.OwnerID,
 		Status:          models.DocumentStatusDraft,
 		ContentSHA256:   sha256Hex(raw),
+		ScanStatus:      models.ScanStatusPending,
 	}
 	if doc.Classification == "" {
 		doc.Classification = models.ClassificationInternal
@@ -125,6 +128,10 @@ func (s *DocumentService) Upload(ctx context.Context, in UploadDocumentInput) (*
 		_ = s.repo.UpdateOCRText(doc.ID, ocr)
 	}
 	jobqueue.EnqueueAfterUpload(ctx, doc)
+	if !jobqueue.HasClient() {
+		_ = s.MarkScanStatus(doc.ID, models.ScanStatusSkipped)
+		doc.ScanStatus = models.ScanStatusSkipped
+	}
 	return doc, nil
 }
 
@@ -200,9 +207,44 @@ func (s *DocumentService) UpdateOCRText(id uint, text string) error {
 // ErrStorageMissing : métadonnées présentes mais objet absent de MinIO.
 var ErrStorageMissing = errors.New("fichier introuvable dans le stockage")
 
+// ErrScanPending : téléchargement/aperçu bloqué tant que le scan AV n'est pas terminé.
+var ErrScanPending = errors.New("analyse antivirus en cours")
+
+// ErrScanInfected : fichier quarantainé.
+var ErrScanInfected = errors.New("fichier bloqué par l'antivirus")
+
+func (s *DocumentService) assertScanAllowsContent(doc *models.Document) error {
+	switch doc.ScanStatus {
+	case "", models.ScanStatusClean, models.ScanStatusSkipped:
+		return nil
+	case models.ScanStatusInfected:
+		return ErrScanInfected
+	case models.ScanStatusPending:
+		// Fenêtre courte après upload ; au-delà, ne pas bloquer si AV non requis
+		// (worker down / docs historiques restés « pending »).
+		grace := 2 * time.Minute
+		if os.Getenv("ANTIVIRUS_REQUIRED") == "true" {
+			return ErrScanPending
+		}
+		if time.Since(doc.CreatedAt) <= grace {
+			return ErrScanPending
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+func (s *DocumentService) MarkScanStatus(id uint, status string) error {
+	return s.repo.UpdateFields(id, map[string]any{"scan_status": status})
+}
+
 func (s *DocumentService) OpenContentByID(ctx context.Context, id uint) (io.ReadCloser, string, string, error) {
 	doc, err := s.repo.FindByID(id)
 	if err != nil {
+		return nil, "", "", err
+	}
+	if err := s.assertScanAllowsContent(doc); err != nil {
 		return nil, "", "", err
 	}
 	bucket, key := resolveObjectLocation(doc, s.documentsBucket)
@@ -342,6 +384,35 @@ func (s *DocumentService) Delete(id, ownerID uint, isAdmin bool) error {
 	return nil
 }
 
+// QuarantineInfected soft-deletes a document after a positive antivirus result.
+// Bypasses retention hold intentionally — infected binaries must leave the vault.
+func (s *DocumentService) QuarantineInfected(id uint, reason string) error {
+	doc, err := s.repo.FindByID(id)
+	if err != nil {
+		return err
+	}
+	note := strings.TrimSpace(reason)
+	if note == "" {
+		note = "malware"
+	}
+	if len(note) > 200 {
+		note = note[:200]
+	}
+	prefix := "[QUARANTAINE AV] " + note
+	desc := strings.TrimSpace(doc.Description)
+	if desc == "" {
+		desc = prefix
+	} else if !strings.HasPrefix(desc, "[QUARANTAINE AV]") {
+		desc = prefix + " — " + desc
+	}
+	_ = s.repo.UpdateFields(id, map[string]any{"description": desc})
+	if err := s.repo.SoftDelete(id, doc.OwnerID, true); err != nil {
+		return err
+	}
+	jobqueue.EnqueueSearchDelete(context.Background(), id)
+	return nil
+}
+
 func (s *DocumentService) Purge(id, ownerID uint, isAdmin bool) error {
 	if s.retention != nil {
 		onHold, err := s.retention.IsOnHold(context.Background(), id)
@@ -427,6 +498,9 @@ func (s *DocumentService) OpenContent(ctx context.Context, id uint, ownerID uint
 	if err != nil {
 		return nil, "", "", err
 	}
+	if err := s.assertScanAllowsContent(doc); err != nil {
+		return nil, "", "", err
+	}
 	obj, err := config.GetObjectStream(ctx, doc.MinioBucket, doc.MinioObjectName)
 	if err != nil {
 		return nil, "", "", err
@@ -441,6 +515,9 @@ func (s *DocumentService) OpenContent(ctx context.Context, id uint, ownerID uint
 func (s *DocumentService) PresignedPreviewURL(ctx context.Context, id uint, ownerID uint, isAdmin bool) (string, error) {
 	doc, err := s.GetByIDWithAuth(id, ownerID, isAdmin)
 	if err != nil {
+		return "", err
+	}
+	if err := s.assertScanAllowsContent(doc); err != nil {
 		return "", err
 	}
 	return config.PresignedGetURL(ctx, doc.MinioBucket, doc.MinioObjectName)

@@ -8,7 +8,6 @@ import {
   DownloadSimple,
   ShareNetwork,
   PaperPlaneTilt,
-  Trash,
   Star,
   Lock,
   LockOpen,
@@ -36,6 +35,7 @@ import type {
 import type { ValidationContext } from "@/types/workflows";
 import { WorkflowStatusBanner } from "@/components/workflows/workflow-status-banner";
 import { DocumentPreviewPane } from "@/components/documents/document-preview-pane";
+import { DocumentCommentsPanel } from "@/components/documents/document-comments-panel";
 import {
   VersionPreviewPane,
   VersionSwitcher,
@@ -47,9 +47,7 @@ import { isOfficeDocument } from "@/lib/office-document";
 import { isPlainTextPreferable } from "@/lib/preview-kind";
 import { toast } from "sonner";
 import {
-  addComment,
   addDocumentTag,
-  deleteComment,
   getDocument,
   getDocumentTags,
   listComments,
@@ -77,6 +75,7 @@ import {
   restartValidation,
   startValidation,
 } from "@/services/workflows.service";
+import { useAuthStore } from "@/store/auth-store";
 
 const DOC_TABS = new Set([
   "apercu",
@@ -90,6 +89,7 @@ export default function DocumentDetailPage() {
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user } = useAuthStore();
   const docId = Number(params.id);
   const versionsRef = useRef<HTMLDivElement>(null);
 
@@ -100,7 +100,6 @@ export default function DocumentDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [commentText, setCommentText] = useState("");
   const [tagName, setTagName] = useState("");
   const [shareEmail, setShareEmail] = useState("");
   const [shareMessage, setShareMessage] = useState("");
@@ -169,6 +168,15 @@ export default function DocumentDetailPage() {
     load();
   }, [load]);
 
+  const refreshComments = useCallback(async () => {
+    if (!docId || Number.isNaN(docId)) return;
+    try {
+      setComments(await listComments(docId));
+    } catch {
+      /* keep existing list on transient failure */
+    }
+  }, [docId]);
+
   useEffect(() => {
     const t = searchParams.get("tab") || "";
     if (DOC_TABS.has(t)) {
@@ -183,7 +191,7 @@ export default function DocumentDetailPage() {
       await downloadDocumentFile(doc.id, doc.file_name || doc.titre);
     } catch (e: unknown) {
       toast.error(
-        e instanceof Error ? e.message : "Telechargement impossible",
+        e instanceof Error ? e.message : "Téléchargement impossible",
       );
     }
   };
@@ -202,13 +210,6 @@ export default function DocumentDetailPage() {
     } finally {
       setSavingMeta(false);
     }
-  };
-
-  const handleAddComment = async () => {
-    if (!commentText.trim()) return;
-    await addComment(docId, commentText.trim());
-    setCommentText("");
-    load();
   };
 
   const handleShare = async () => {
@@ -439,7 +440,13 @@ export default function DocumentDetailPage() {
           { id: "versions", label: "Versions" },
           { id: "workflow", label: "Workflow" },
           { id: "partage", label: "Partage" },
-          { id: "activite", label: "Activité" },
+          {
+            id: "activite",
+            label:
+              comments.length > 0
+                ? `Discussion (${comments.length})`
+                : "Discussion",
+          },
         ]}
       />
 
@@ -574,64 +581,11 @@ export default function DocumentDetailPage() {
 
           {tab === "activite" && (
             <>
-              <PagePanel
-                compact
-                title="Commentaires"
-                subtitle={`${comments.length} message(s)`}
-              >
-                <div className="space-y-3">
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder="Ajouter un commentaire..."
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleAddComment()}
-                    />
-                    <Button
-                      size="sm"
-                      onClick={handleAddComment}
-                      aria-label="Envoyer"
-                    >
-                      <PaperPlaneTilt className="h-4 w-4" weight="bold" />
-                    </Button>
-                  </div>
-                  <ul className="max-h-48 space-y-2 overflow-y-auto lg:max-h-56">
-                    {comments.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">
-                        Aucun commentaire.
-                      </p>
-                    ) : (
-                      comments.map((c) => (
-                        <li
-                          key={c.id}
-                          className="rounded-lg border border-border/50 bg-muted/40 p-2.5 text-sm"
-                        >
-                          <p className="text-foreground">{c.content}</p>
-                          <p className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                            <span className="min-w-0 truncate">
-                              {c.author?.email || `#${c.author_id}`} ·{" "}
-                              {new Date(c.created_at).toLocaleString("fr-FR", {
-                                dateStyle: "short",
-                                timeStyle: "short",
-                              })}
-                            </span>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 w-7 shrink-0 p-0"
-                              onClick={() =>
-                                deleteComment(docId, c.id).then(load)
-                              }
-                            >
-                              <Trash className="h-3 w-3" />
-                            </Button>
-                          </p>
-                        </li>
-                      ))
-                    )}
-                  </ul>
-                </div>
-              </PagePanel>
+              <DocumentCommentsPanel
+                docId={docId}
+                comments={comments}
+                onChanged={refreshComments}
+              />
 
               <PagePanel
                 compact
@@ -685,97 +639,119 @@ export default function DocumentDetailPage() {
             </>
           )}
 
-          {doc.can_classify && (
-            <PagePanel
-              compact
-              title="Classement MAC"
-              subtitle="Classification et département"
-              delay={0.15}
-            >
-              <div className="space-y-3">
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="docClassification">Classification</Label>
-                  <Select
-                    id="docClassification"
-                    value={classification}
-                    onChange={(e) => setClassification(e.target.value)}
-                  >
-                    <option value="PUBLIC">PUBLIC</option>
-                    <option value="INTERNE">INTERNE</option>
-                    <option value="CONFIDENTIEL">CONFIDENTIEL</option>
-                  </Select>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="docDepartment">Département</Label>
-                  <Input
-                    id="docDepartment"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="Ex: Juridique"
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  disabled={savingMeta}
-                  onClick={() => void handleSaveClassification()}
+          {tab === "apercu" && (
+            <>
+              {doc.can_classify && (
+                <PagePanel
+                  compact
+                  title="Classement MAC"
+                  subtitle="Classification et département"
+                  delay={0.15}
                 >
-                  Enregistrer le classement
-                </Button>
-              </div>
-            </PagePanel>
-          )}
-
-          {
-            <PagePanel
-              compact
-              title="Conservation"
-              subtitle="Legal hold — bloque suppression et purge"
-            >
-              {onHold ? (
-                <div className="space-y-2">
-                  <Badge tone="warning">En conservation</Badge>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!holdId}
-                    onClick={async () => {
-                      if (!holdId) return;
-                      await releaseDocumentHold(docId, holdId);
-                      setOnHold(false);
-                      setHoldId(null);
-                      toast.success("Conservation levée");
-                    }}
-                  >
-                    Lever le hold
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Label htmlFor="holdReason">Motif</Label>
-                  <Input
-                    id="holdReason"
-                    value={holdReason}
-                    onChange={(e) => setHoldReason(e.target.value)}
-                    placeholder="Litige, contrôle, enquête…"
-                  />
-                  <Button
-                    size="sm"
-                    disabled={holdReason.trim().length < 3}
-                    onClick={async () => {
-                      await placeDocumentHold(docId, holdReason.trim());
-                      const hold = await getDocumentHold(docId);
-                      setOnHold(hold.on_hold);
-                      setHoldId(hold.hold?.id ?? null);
-                      setHoldReason("");
-                      toast.success("Document placé en conservation");
-                    }}
-                  >
-                    Placer un hold
-                  </Button>
-                </div>
+                  <div className="space-y-3">
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="docClassification">Classification</Label>
+                      <Select
+                        id="docClassification"
+                        value={classification}
+                        onChange={(e) => setClassification(e.target.value)}
+                      >
+                        <option value="PUBLIC">PUBLIC</option>
+                        <option value="INTERNE">INTERNE</option>
+                        <option value="CONFIDENTIEL">CONFIDENTIEL</option>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="docDepartment">Département</Label>
+                      <Input
+                        id="docDepartment"
+                        value={department}
+                        onChange={(e) => setDepartment(e.target.value)}
+                        placeholder="Ex: Juridique"
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={savingMeta}
+                      onClick={() => void handleSaveClassification()}
+                    >
+                      Enregistrer le classement
+                    </Button>
+                  </div>
+                </PagePanel>
               )}
-            </PagePanel>
-          }
+
+              {(user?.role === "admin" ||
+                user?.role === "archivist" ||
+                user?.id === doc.owner_id) && (
+                <PagePanel
+                  compact
+                  title="Conservation"
+                  subtitle="Legal hold — bloque suppression et purge"
+                >
+                  {onHold ? (
+                    <div className="space-y-2">
+                      <Badge tone="warning">En conservation</Badge>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!holdId}
+                        onClick={async () => {
+                          if (!holdId) return;
+                          try {
+                            await releaseDocumentHold(docId, holdId);
+                            setOnHold(false);
+                            setHoldId(null);
+                            toast.success("Conservation levée");
+                          } catch (e: unknown) {
+                            toast.error(
+                              e instanceof Error
+                                ? e.message
+                                : "Impossible de lever la conservation",
+                            );
+                          }
+                        }}
+                      >
+                        Lever le hold
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <Label htmlFor="holdReason">Motif</Label>
+                      <Input
+                        id="holdReason"
+                        value={holdReason}
+                        onChange={(e) => setHoldReason(e.target.value)}
+                        placeholder="Litige, contrôle, enquête…"
+                      />
+                      <Button
+                        size="sm"
+                        disabled={holdReason.trim().length < 3}
+                        onClick={async () => {
+                          try {
+                            await placeDocumentHold(docId, holdReason.trim());
+                            const hold = await getDocumentHold(docId);
+                            setOnHold(hold.on_hold);
+                            setHoldId(hold.hold?.id ?? null);
+                            setHoldReason("");
+                            toast.success("Document placé en conservation");
+                          } catch (e: unknown) {
+                            toast.error(
+                              e instanceof Error
+                                ? e.message
+                                : "Impossible de placer la conservation",
+                            );
+                          }
+                        }}
+                      >
+                        Placer un hold
+                      </Button>
+                    </div>
+                  )}
+                </PagePanel>
+              )}
+            </>
+          )}
 
           {tab === "versions" && (
             <PagePanel

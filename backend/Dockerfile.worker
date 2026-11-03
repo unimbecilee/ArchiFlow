@@ -11,13 +11,19 @@ COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux go build -o /worker ./cmd/worker
 
-FROM alpine:3.20.3
+# Image OCR officielle (Debian) + binaire worker — ocrmypdf/tesseract disponibles.
+FROM jbarlow83/ocrmypdf:v17.10.0
 
-RUN addgroup -S app && adduser -S -G app app
-USER app
-
-WORKDIR /app
-
+USER root
+RUN useradd -r -u 10001 -g root app || true
 COPY --from=builder /worker /worker
+RUN chmod +x /worker \
+	&& (test -x /app/.venv/bin/ocrmypdf || test -x /usr/local/bin/ocrmypdf || true)
+
+# ocrmypdf image installs the CLI in the venv — expose it to the worker process.
+ENV PATH="/app/.venv/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
+
+USER 10001
+WORKDIR /tmp
 
 ENTRYPOINT ["/worker"]

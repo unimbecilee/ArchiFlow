@@ -123,11 +123,11 @@ services:
     # Pas de publish hôte : le worker joint clamav:3310 sur le réseau compose.
     # (évite conflit si 3310 déjà pris / ancien bind 0.0.0.0)
     healthcheck:
-      test: ["CMD", "clamdscan", "--ping"]
+      test: ["CMD-SHELL", "clamdscan --ping 1 || exit 1"]
       interval: 30s
       timeout: 10s
-      retries: 3
-      start_period: 120s
+      retries: 5
+      start_period: 180s
     restart: unless-stopped
     networks:
       - archiflow
@@ -177,6 +177,7 @@ services:
       SFTPGO_INTERNAL_URL: "${SFTPGO_INTERNAL_URL:-http://sftpgo:8080}"
       SFTPGO_PUBLIC_URL: "${SFTPGO_PUBLIC_URL:-http://localhost:8088}"
       UPLOAD_SFTPGO_MAX_BYTES: "${UPLOAD_SFTPGO_MAX_BYTES:-0}"
+      PYDIO_INTEGRATION_ENABLED: "${PYDIO_INTEGRATION_ENABLED:-false}"
     mem_limit: 512m
     ports:
       - "127.0.0.1:5010:5000"  # localhost only — Next proxy reaches backend on Docker network
@@ -191,6 +192,12 @@ services:
         condition: service_healthy
       meilisearch:
         condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
     restart: unless-stopped
     networks:
       - archiflow
@@ -213,7 +220,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - archiflow
@@ -231,6 +239,8 @@ services:
       REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
       MEILISEARCH_HOST: "${MEILISEARCH_HOST:-http://meilisearch:7700}"
       MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:-archiflow_meili_master_key_change_me}"
+      CLAMAV_ADDR: "${CLAMAV_ADDR:-clamav:3310}"
+      ANTIVIRUS_REQUIRED: "${ANTIVIRUS_REQUIRED:-false}"
     depends_on:
       redis:
         condition: service_healthy
@@ -240,14 +250,17 @@ services:
         condition: service_started
       minio:
         condition: service_healthy
+      clamav:
+        condition: service_healthy
       backend:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f worker >/dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5
+      start_period: 40s
     networks:
       - archiflow
 
@@ -322,7 +335,7 @@ services:
       CELLS_SESSION_EXPIRED_REDIRECT_URL: http://localhost:3000/login
       CELLS_SITE_EXTERNAL: http://localhost:4001
       CELLS_SUPERVISION_CONSOLE_URL: http://localhost:3000/
-      CELLS_CUSTOM_SIDEBAR_BUTTON_URL: http://localhost:3000/dashboard
+      CELLS_CUSTOM_SIDEBAR_BUTTON_URL: http://localhost:3000/
       DB_HOST: cells_db
       DB_PORT: "3306"
       DB_NAME: archiflow_cells

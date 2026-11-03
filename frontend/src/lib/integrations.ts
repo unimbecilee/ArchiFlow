@@ -1,6 +1,7 @@
 import api from "./api";
 
 export type PydioIntegrationConfig = {
+  enabled?: boolean;
   cells_url: string;
   webdav_url: string;
   archive_api_base_url: string;

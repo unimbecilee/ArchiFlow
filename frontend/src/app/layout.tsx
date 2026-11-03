@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { headers } from "next/headers";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import { AppProviders } from "./providers";
@@ -11,11 +13,15 @@ export const metadata: Metadata = {
     "Systeme de gestion electronique de documents moderne et performant",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Nonce CSP = rendu dynamique obligatoire (sinon scripts Next sans nonce → page cassée).
+  await connection();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
     <html
       lang="fr"
@@ -24,7 +30,7 @@ export default function RootLayout({
     >
       <body className="min-h-[100dvh] bg-background font-sans antialiased">
         <OfflineBanner />
-        <AppProviders>{children}</AppProviders>
+        <AppProviders nonce={nonce}>{children}</AppProviders>
       </body>
     </html>
   );

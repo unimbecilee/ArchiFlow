@@ -302,6 +302,7 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 		Status:          models.DocumentStatusDraft,
 		Classification:  models.ClassificationInternal,
 		ContentSHA256:   session.FileSHA256,
+		ScanStatus:      models.ScanStatusPending,
 	}
 	if err := s.docRepo.Create(doc); err != nil {
 		session.Status = models.UploadStatusFailed
@@ -319,6 +320,10 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 	s.quota.ReleaseUploadLock(ctx, session.UserID, session.FileSHA256)
 	RecordUploadComplete()
 	jobqueue.EnqueueAfterUpload(ctx, doc)
+	if !jobqueue.HasClient() {
+		_ = s.docRepo.UpdateFields(doc.ID, map[string]any{"scan_status": models.ScanStatusSkipped})
+		doc.ScanStatus = models.ScanStatusSkipped
+	}
 
 	if s.realtime != nil {
 		s.realtime.PublishDocumentEvent(session.UserID, "upload_completed", doc.ID, doc.Title)

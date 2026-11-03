@@ -3,12 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import {
-  Bell,
-  CaretRight,
-  MagnifyingGlass,
-  UploadSimple,
-} from "@phosphor-icons/react";
+import { Bell, CaretRight, MagnifyingGlass } from "@phosphor-icons/react";
 import { ArchiFlowSidebar } from "./archiflow-sidebar";
 import { AppDecor } from "@/components/backgrounds";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -18,12 +13,11 @@ import {
   useNavCommandPalette,
 } from "@/components/navigation/nav-command-palette";
 import { MobileNavMenuButton, MobileNavMenuPanel } from "./mobile-nav-drawer";
+import { HeaderUserMenu } from "./header-user-menu";
 import { ImportFab } from "./import-fab";
-import { useAuthStore } from "@/store/auth-store";
 import { useNotifications } from "@/context/notification-context";
 import { NotificationProvider } from "@/context/notification-context";
 import { resolvePageMeta } from "@/lib/page-meta";
-import { userInitials } from "@/lib/user-display";
 import { cn } from "@/lib/utils";
 
 type ArchiFlowShellProps = {
@@ -34,7 +28,6 @@ type ArchiFlowShellProps = {
 function ShellInner({ children }: ArchiFlowShellProps) {
   const pathname = usePathname();
   const pageMeta = resolvePageMeta(pathname);
-  const { user } = useAuthStore();
   const { unread } = useNotifications();
   const { open: navOpen, setOpen: setNavOpen } = useNavCommandPalette();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -145,13 +138,7 @@ function ShellInner({ children }: ArchiFlowShellProps) {
                 className="mx-0.5 hidden h-6 w-px bg-border sm:block"
                 aria-hidden
               />
-              <Link
-                href="/parametres/compte"
-                className="ml-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground ring-2 ring-background transition-colors hover:bg-primary-hover sm:h-9 sm:w-9"
-                aria-label="Mon compte"
-              >
-                {userInitials(user?.email, user?.first_name, user?.last_name)}
-              </Link>
+              <HeaderUserMenu />
             </div>
           </header>
 

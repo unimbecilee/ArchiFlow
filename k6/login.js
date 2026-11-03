@@ -16,9 +16,13 @@ export const options = {
 const BASE_URL = __ENV.API_URL || 'http://localhost:5010';
 
 export default function () {
+  const password = __ENV.ADMIN_PASSWORD || __ENV.PASSWORD || '';
+  if (!password) {
+    throw new Error('Set ADMIN_PASSWORD (or PASSWORD) for k6 login tests');
+  }
   const payload = JSON.stringify({
-    email: 'admin@archiflow.local',
-    password: 'Admin1234!',
+    email: __ENV.ADMIN_EMAIL || 'admin@archiflow.local',
+    password,
   });
 
   const params = {

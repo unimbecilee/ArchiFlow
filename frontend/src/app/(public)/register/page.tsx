@@ -14,7 +14,7 @@ import { useAuthStore } from "@/store/auth-store";
 export default function RegisterPage() {
   const router = useRouter();
   const { register, isLoading, error, clearError } = useAuthStore();
-  const [allowRegister, setAllowRegister] = useState(true);
+  const [allowRegister, setAllowRegister] = useState(false);
   const [checkingConfig, setCheckingConfig] = useState(true);
   const [formData, setFormData] = useState({
     email: "",
@@ -41,11 +41,11 @@ export default function RegisterPage() {
         "/api/auth/config",
       )
       .then((res) =>
-        setAllowRegister(res.data.data?.allow_public_register !== false),
+        setAllowRegister(res.data.data?.allow_public_register === true),
       )
       .catch(() =>
         setAllowRegister(
-          process.env.NEXT_PUBLIC_AUTH_ALLOW_PUBLIC_REGISTER !== "false",
+          process.env.NEXT_PUBLIC_AUTH_ALLOW_PUBLIC_REGISTER === "true",
         ),
       )
       .finally(() => setCheckingConfig(false));

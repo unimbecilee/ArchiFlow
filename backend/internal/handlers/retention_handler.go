@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"archiflow/backend/internal/models"
@@ -10,11 +11,17 @@ import (
 )
 
 type RetentionHandler struct {
-	svc *services.RetentionService
+	svc      *services.RetentionService
+	docs     *services.DocumentService
+	policy   *services.PolicyService
 }
 
-func NewRetentionHandler(svc *services.RetentionService) *RetentionHandler {
-	return &RetentionHandler{svc: svc}
+func NewRetentionHandler(
+	svc *services.RetentionService,
+	docs *services.DocumentService,
+	policy *services.PolicyService,
+) *RetentionHandler {
+	return &RetentionHandler{svc: svc, docs: docs, policy: policy}
 }
 
 type createPolicyBody struct {
@@ -51,6 +58,44 @@ func (h *RetentionHandler) CreatePolicy(c echo.Context) error {
 	return c.JSON(http.StatusCreated, map[string]any{"success": true, "data": p})
 }
 
+func (h *RetentionHandler) ensureDocRead(c echo.Context, docID uint) error {
+	userID, err := userIDFromContext(c)
+	if err != nil {
+		return err
+	}
+	if h.policy == nil {
+		return nil
+	}
+	if err := h.policy.EnsureCan(userID, roleFromContext(c), docID, services.ActionRead); err != nil {
+		return writeJSONDone(c, http.StatusForbidden, map[string]any{
+			"success": false,
+			"error":   "acces refuse",
+		})
+	}
+	return nil
+}
+
+func (h *RetentionHandler) authorizeHoldManage(c echo.Context, docID uint) error {
+	userID, err := userIDFromContext(c)
+	if err != nil {
+		return err
+	}
+	if h.docs == nil {
+		return writeJSONDone(c, http.StatusInternalServerError, map[string]any{"success": false, "error": "service indisponible"})
+	}
+	doc, err := h.docs.GetByID(docID)
+	if err != nil || doc == nil {
+		return writeJSONDone(c, http.StatusNotFound, map[string]any{"success": false, "error": "document introuvable"})
+	}
+	if !services.CanManageLegalHold(doc.OwnerID, userID, roleFromContext(c)) {
+		return writeJSONDone(c, http.StatusForbidden, map[string]any{
+			"success": false,
+			"error":   "seul le proprietaire, un admin ou un archiviste peut gerer la conservation",
+		})
+	}
+	return nil
+}
+
 func (h *RetentionHandler) Hold(c echo.Context) error {
 	userID, err := userIDFromContext(c)
 	if err != nil {
@@ -58,6 +103,9 @@ func (h *RetentionHandler) Hold(c echo.Context) error {
 	}
 	docID, err := parseUintParam(c, "id")
 	if err != nil {
+		return err
+	}
+	if err := h.authorizeHoldManage(c, docID); err != nil {
 		return err
 	}
 	var body holdBody
@@ -71,11 +119,21 @@ func (h *RetentionHandler) Hold(c echo.Context) error {
 }
 
 func (h *RetentionHandler) Release(c echo.Context) error {
+	docID, err := parseUintParam(c, "id")
+	if err != nil {
+		return err
+	}
 	holdID, err := parseUintParam(c, "holdId")
 	if err != nil {
 		return err
 	}
-	if err := h.svc.ReleaseHold(c.Request().Context(), holdID); err != nil {
+	if err := h.authorizeHoldManage(c, docID); err != nil {
+		return err
+	}
+	if err := h.svc.ReleaseHold(c.Request().Context(), docID, holdID); err != nil {
+		if errors.Is(err, services.ErrHoldNotFound) {
+			return c.JSON(http.StatusNotFound, map[string]any{"success": false, "error": "conservation introuvable"})
+		}
 		return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": err.Error()})
 	}
 	return c.JSON(http.StatusOK, map[string]any{"success": true})
@@ -84,6 +142,9 @@ func (h *RetentionHandler) Release(c echo.Context) error {
 func (h *RetentionHandler) Status(c echo.Context) error {
 	docID, err := parseUintParam(c, "id")
 	if err != nil {
+		return err
+	}
+	if err := h.ensureDocRead(c, docID); err != nil {
 		return err
 	}
 	onHold, err := h.svc.IsOnHold(c.Request().Context(), docID)

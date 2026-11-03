@@ -5,7 +5,13 @@ import { useState } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 
-export function AppProviders({ children }: { children: React.ReactNode }) {
+export function AppProviders({
+  children,
+  nonce,
+}: {
+  children: React.ReactNode;
+  nonce?: string;
+}) {
   const [client] = useState(
     () =>
       new QueryClient({
@@ -15,7 +21,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       }),
   );
   return (
-    <ThemeProvider>
+    <ThemeProvider nonce={nonce}>
       <QueryClientProvider client={client}>
         {children}
         <Toaster />

@@ -141,17 +141,55 @@ func handleAntivirusScan(c *Services, clamav *antivirus.Client, minioClient *min
 
 		clean, result, err := clamav.Scan(ctx, obj)
 		if err != nil {
+			// Si ClamAV est down et non requis, ne pas bloquer les téléchargements indéfiniment.
+			if os.Getenv("ANTIVIRUS_REQUIRED") != "true" && c != nil && c.DocumentService != nil {
+				log.Printf("clamav unavailable for document %d (%v) — marking scan skipped", p.DocumentID, err)
+				_ = c.DocumentService.MarkScanStatus(p.DocumentID, "skipped")
+				return nil
+			}
 			return fmt.Errorf("clamav scan: %w", err)
 		}
 
 		log.Printf("Antivirus result for document %d: clean=%v result=%s", p.DocumentID, clean, result)
 
 		if !clean {
-			return fmt.Errorf("virus detected: %s", result)
+			if c != nil && c.DocumentService != nil {
+				_ = c.DocumentService.MarkScanStatus(p.DocumentID, "infected")
+				if err := c.DocumentService.QuarantineInfected(p.DocumentID, result); err != nil {
+					log.Printf("quarantine document %d failed: %v", p.DocumentID, err)
+				}
+			}
+			if err := minioClient.RemoveObject(ctx, p.Bucket, p.ObjectName, minio.RemoveObjectOptions{}); err != nil {
+				log.Printf("remove infected object %s/%s: %v", p.Bucket, p.ObjectName, err)
+			}
+			log.Printf("document %d quarantined (virus: %s)", p.DocumentID, result)
+			return nil
 		}
 
+		if c != nil && c.DocumentService != nil {
+			_ = c.DocumentService.MarkScanStatus(p.DocumentID, "clean")
+		}
 		return nil
 	}
+}
+
+func resolveOCRBinary() string {
+	candidates := []string{
+		"/app/.venv/bin/ocrmypdf",
+		"/usr/local/bin/ocrmypdf",
+		"ocrmypdf",
+	}
+	for _, c := range candidates {
+		if path, err := exec.LookPath(c); err == nil {
+			return path
+		}
+		if c != "ocrmypdf" {
+			if st, err := os.Stat(c); err == nil && !st.IsDir() {
+				return c
+			}
+		}
+	}
+	return "ocrmypdf"
 }
 
 func handleOCRProcess(c *Services, minioClient *minio.Client) func(ctx context.Context, t *asynq.Task) error {
@@ -191,9 +229,11 @@ func handleOCRProcess(c *Services, minioClient *minio.Client) func(ctx context.C
 		if lang == "" {
 			lang = "fra+eng"
 		}
-		cmd := exec.CommandContext(ctx, "ocrmypdf", "-l", lang, "--sidecar", outputPath+".txt", "--force-ocr", inputPath, outputPath)
+		ocrBin := resolveOCRBinary()
+		cmd := exec.CommandContext(ctx, ocrBin, "-l", lang, "--sidecar", outputPath+".txt", "--force-ocr", inputPath, outputPath)
+		cmd.Env = append(os.Environ(), "PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin")
 		if err := cmd.Run(); err != nil {
-			log.Printf("ocrmypdf unavailable for document %d: %v", p.DocumentID, err)
+			log.Printf("ocrmypdf unavailable for document %d (bin=%s): %v", p.DocumentID, ocrBin, err)
 		}
 
 		text := ""

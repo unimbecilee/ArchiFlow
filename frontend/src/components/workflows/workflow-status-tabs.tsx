@@ -7,10 +7,10 @@ export type WorkflowStatusTab =
 
 const TABS: { id: WorkflowStatusTab; label: string }[] = [
   { id: "all", label: "Tous" },
-  { id: "APPROUVE", label: "Approuves" },
-  { id: "REJETE", label: "Rejetes" },
-  { id: "ANNULE", label: "Annules" },
-  { id: "my-decisions", label: "Mes decisions" },
+  { id: "APPROUVE", label: "Approuvés" },
+  { id: "REJETE", label: "Rejetés" },
+  { id: "ANNULE", label: "Annulés" },
+  { id: "my-decisions", label: "Mes décisions" },
 ];
 
 type WorkflowStatusTabsProps = {

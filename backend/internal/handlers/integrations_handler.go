@@ -29,6 +29,7 @@ func pydioEnvConfig() map[string]any {
 	}
 	archiveAPI := os.Getenv("CELLS_ARCHIVE_API_BASE_URL")
 	if archiveAPI == "" {
+		// URL joignable depuis le navigateur / Cells (pas le hostname Docker interne).
 		archiveAPI = "http://localhost:5010"
 	}
 	return map[string]any{
@@ -42,9 +43,10 @@ func pydioEnvConfig() map[string]any {
 // GetPydioConfig GET /api/integrations/pydio
 func (h *IntegrationsHandler) GetPydioConfig(c echo.Context) error {
 	data := pydioEnvConfig()
-	ssoEnabled := h.pydio != nil && h.pydio.Enabled()
-	data["sso_enabled"] = ssoEnabled
-	if ssoEnabled {
+	enabled := h.pydio != nil && h.pydio.Enabled()
+	data["enabled"] = enabled
+	data["sso_enabled"] = enabled
+	if enabled {
 		data["sso_note"] = "Connexion SSO : compte Cells créé automatiquement à l'inscription."
 	}
 	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": data})

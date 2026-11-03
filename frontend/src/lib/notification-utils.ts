@@ -79,9 +79,21 @@ export function getNotificationMeta(type: string): NotificationMeta {
   }
 }
 
+/** Liens in-app uniquement : chemin relatif absolu, sans schéma ni //host. */
 export function normalizeNotificationLink(link?: string): string | null {
   if (!link) return null;
-  return link.startsWith("/") ? link : `/${link}`;
+  const raw = link.trim();
+  if (!raw) return null;
+  const path = raw.startsWith("/") ? raw : `/${raw}`;
+  if (!path.startsWith("/") || path.startsWith("//")) return null;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) return null;
+  if (path.includes("\\") || path.includes("@")) return null;
+  // Allowlist des préfixes métier connus.
+  const allowed =
+    /^\/(documents|workflows|notifications|parametres|admin|favoris|recherche|corbeille|ged|mes-documents|documents-partages|documents-recents)(\/|\?|$)/.test(
+      path,
+    );
+  return allowed ? path : null;
 }
 
 export type NotificationGroup = {

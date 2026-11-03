@@ -2,10 +2,16 @@ package services
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"archiflow/backend/internal/models"
 	"gorm.io/gorm"
+)
+
+var (
+	ErrHoldForbidden = errors.New("hold_forbidden")
+	ErrHoldNotFound  = errors.New("hold_not_found")
 )
 
 type RetentionService struct {
@@ -29,9 +35,28 @@ func (s *RetentionService) HoldDocument(ctx context.Context, docID, heldBy uint,
 	return s.db.WithContext(ctx).Create(h).Error
 }
 
-func (s *RetentionService) ReleaseHold(ctx context.Context, holdID uint) error {
+func (s *RetentionService) GetHold(ctx context.Context, holdID uint) (*models.LegalHold, error) {
+	var h models.LegalHold
+	err := s.db.WithContext(ctx).First(&h, holdID).Error
+	if err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// ReleaseHold marks an active hold as released. docID must match the hold's document.
+func (s *RetentionService) ReleaseHold(ctx context.Context, docID, holdID uint) error {
 	now := time.Now()
-	return s.db.WithContext(ctx).Model(&models.LegalHold{}).Where("id = ?", holdID).Update("released_at", now).Error
+	res := s.db.WithContext(ctx).Model(&models.LegalHold{}).
+		Where("id = ? AND document_id = ? AND released_at IS NULL", holdID, docID).
+		Update("released_at", now)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrHoldNotFound
+	}
+	return nil
 }
 
 func (s *RetentionService) IsOnHold(ctx context.Context, docID uint) (bool, error) {
@@ -53,4 +78,12 @@ func (s *RetentionService) ListHolds(ctx context.Context, docID uint) ([]models.
 	var rows []models.LegalHold
 	err := s.db.WithContext(ctx).Where("document_id = ?", docID).Order("held_at DESC").Find(&rows).Error
 	return rows, err
+}
+
+// CanManageLegalHold: propriétaire, admin ou archiviste uniquement.
+func CanManageLegalHold(docOwnerID, userID uint, role string) bool {
+	if models.RoleIsAdmin(role) || role == models.RoleArchivist {
+		return true
+	}
+	return docOwnerID == userID
 }

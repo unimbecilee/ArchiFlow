@@ -48,6 +48,10 @@ func (r *DocumentRepository) ListByOwner(ownerID uint, folderID *uint, admin boo
 	return rows, q.Order("created_at DESC").Find(&rows).Error
 }
 
+func (r *DocumentRepository) UpdateFields(id uint, fields map[string]any) error {
+	return r.db.Model(&models.Document{}).Where("id = ?", id).Updates(fields).Error
+}
+
 func (r *DocumentRepository) Update(d *models.Document) error {
 	return r.db.Save(d).Error
 }

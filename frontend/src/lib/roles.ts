@@ -19,7 +19,7 @@ export const ROLE_LABELS: Record<PlatformRole, string> = {
 
 export const ROLE_HINTS: Record<PlatformRole, string> = {
   admin: "Gestion complete plateforme",
-  manager: "Approbations et pilotage equipe",
+  manager: "Approbations et pilotage équipe",
   user: "Coffre personnel et partages",
   validator: "Approbations workflow assignees",
   archivist: "Coffre personnel + vue org + classement MAC",

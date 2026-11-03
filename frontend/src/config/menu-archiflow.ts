@@ -28,6 +28,8 @@ export type MenuItem = {
   external?: boolean;
   adminOnly?: boolean;
   requiresWrite?: boolean;
+  /** Masqué tant que l'intégration Pydio/Cells n'est pas activée. */
+  requiresCells?: boolean;
 };
 
 export type MenuSection = {
@@ -53,7 +55,12 @@ export const MENU_ARCHIFLOW: MenuSection[] = [
         requiresWrite: true,
       },
       { title: "Notifications", path: "/notifications", icon: Bell },
-      { title: COLLABORATION_MENU_LABEL, path: "/ged/cells", icon: UsersThree },
+      {
+        title: COLLABORATION_MENU_LABEL,
+        path: "/ged/cells",
+        icon: UsersThree,
+        requiresCells: true,
+      },
     ],
   },
   {
@@ -88,6 +95,12 @@ export const MENU_ARCHIFLOW: MenuSection[] = [
         title: "Conservation",
         path: "/admin/conservation",
         icon: LockKey,
+        adminOnly: true,
+      },
+      {
+        title: "Politiques ABAC",
+        path: "/parametres/politiques-abac",
+        icon: ShieldCheck,
         adminOnly: true,
       },
     ],

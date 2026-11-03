@@ -21,7 +21,8 @@ FROM alpine:3.20.3
 
 WORKDIR /app
 
-RUN addgroup -S app && adduser -S app -G app
+RUN apk add --no-cache wget ca-certificates \
+	&& addgroup -S app && adduser -S app -G app
 
 # Copy the binary from builder
 COPY --from=builder /app/main .

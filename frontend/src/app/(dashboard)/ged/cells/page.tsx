@@ -24,11 +24,14 @@ export default function CollaborationPage() {
 
   useEffect(() => {
     fetchPydioConfig().then((config) => {
-      if (!config) {
+      if (!config || config.enabled === false) {
         setSsoEnabled(false);
+        setSsoNote(
+          "Intégration Cells désactivée (PYDIO_INTEGRATION_ENABLED=true requis).",
+        );
         return;
       }
-      setSsoEnabled(config.sso_enabled);
+      setSsoEnabled(!!config.sso_enabled || !!config.enabled);
       setSsoNote(config.sso_note);
     });
   }, []);
@@ -42,12 +45,12 @@ export default function CollaborationPage() {
         window.open(url, "_blank", "noopener,noreferrer");
       } else {
         setSsoError(
-          "Connexion impossible. Reessayez ou contactez un administrateur.",
+          "Connexion impossible. Réessayez ou contactez un administrateur.",
         );
       }
     } catch {
       setSsoError(
-        "Connexion impossible. Reessayez ou contactez un administrateur.",
+        "Connexion impossible. Réessayez ou contactez un administrateur.",
       );
     } finally {
       setSsoLoading(false);
@@ -59,7 +62,7 @@ export default function CollaborationPage() {
       <PageHeader
         eyebrow="Collaboration"
         title={ARCHIFLOW_PLUS}
-        description="Workspaces d'equipe pour co-edition et partage. La conservation reglementaire et la GED centrale restent dans ArchiFlow."
+        description="Espaces d'équipe pour co-édition et partage. La conservation réglementaire et la GED centrale restent dans ArchiFlow."
         icon={<ShareNetwork className="h-6 w-6" weight="duotone" />}
       />
 
@@ -154,9 +157,9 @@ export default function CollaborationPage() {
             <strong className="font-medium text-foreground">
               {ARCHIFLOW_PLUS}
             </strong>{" "}
-            couvre le travail d&apos;equipe en temps reel. La recherche GED, les
+            couvre le travail d&apos;équipe en temps réel. La recherche GED, les
             workflows et l&apos;archivage long terme vivent dans ArchiFlow, avec
-            stockage objet securise.
+            stockage objet sécurisé.
           </p>
         </div>
       </PagePanel>

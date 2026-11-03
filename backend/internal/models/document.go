@@ -3,10 +3,15 @@ package models
 import "time"
 
 const (
-	DocumentStatusDraft     = "BROUILLON"
+	DocumentStatusDraft      = "BROUILLON"
 	DocumentStatusValidation = "EN_VALIDATION"
-	DocumentStatusApproved  = "APPROUVE"
-	DocumentStatusRejected  = "REJETE"
+	DocumentStatusApproved   = "APPROUVE"
+	DocumentStatusRejected   = "REJETE"
+
+	ScanStatusPending  = "pending"
+	ScanStatusClean    = "clean"
+	ScanStatusInfected = "infected"
+	ScanStatusSkipped  = "skipped"
 )
 
 // Document métadonnées GED + référence MinIO.
@@ -37,8 +42,11 @@ type Document struct {
 	LockedAt        *time.Time `json:"locked_at,omitempty"`
 	OCRText         string     `gorm:"type:text" json:"ocr_text,omitempty"`
 	ContentSHA256   string     `gorm:"size:64;index" json:"content_sha256,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	// ScanStatus: pending|clean|infected|skipped — vide = legacy / autorisé.
+	// Pas de DEFAULT SQL « pending » : AutoMigrate avait bloqué tout l'historique.
+	ScanStatus string `gorm:"size:16;index" json:"scan_status,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 func (Document) TableName() string {

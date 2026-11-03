@@ -1,10 +1,12 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import { MENU_ARCHIFLOW } from "@/config/menu-archiflow";
 import { buildMenuAccessContext, canSeeMenuItem } from "@/lib/menu-access";
+import { fetchPydioConfig } from "@/lib/integrations";
 import { cn } from "@/lib/utils";
 import { useNotifications } from "@/context/notification-context";
 import { useAuthStore } from "@/store/auth-store";
@@ -23,7 +25,19 @@ export function ArchiFlowSidebarNav({
   const pathname = usePathname();
   const { user } = useAuthStore();
   const { unread, unreadShares } = useNotifications();
-  const menuCtx = buildMenuAccessContext(user);
+  const [cellsEnabled, setCellsEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPydioConfig().then((cfg) => {
+      if (!cancelled) setCellsEnabled(!!cfg?.enabled || !!cfg?.sso_enabled);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const menuCtx = buildMenuAccessContext(user, cellsEnabled);
 
   return (
     <nav

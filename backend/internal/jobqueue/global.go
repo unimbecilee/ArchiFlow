@@ -26,6 +26,10 @@ func GetGlobalClient() *Client {
 	return globalClient
 }
 
+func HasClient() bool {
+	return GetGlobalClient() != nil
+}
+
 func Enqueue(ctx context.Context, task *asynq.Task, opts ...asynq.Option) (*asynq.TaskInfo, error) {
 	client := GetGlobalClient()
 	if client == nil {

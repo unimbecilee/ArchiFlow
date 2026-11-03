@@ -41,7 +41,8 @@ func NewPydioIntegrationService() *PydioIntegrationService {
 	if adminPass == "" {
 		adminPass = "superadmin"
 	}
-	enabled := os.Getenv("PYDIO_INTEGRATION_ENABLED") != "false"
+	// Opt-in explicite : sans PYDIO_INTEGRATION_ENABLED=true, Cells reste masqué.
+	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("PYDIO_INTEGRATION_ENABLED")), "true")
 	return &PydioIntegrationService{
 		publicURL:  strings.TrimRight(public, "/"),
 		apiURL:     strings.TrimRight(api, "/"),

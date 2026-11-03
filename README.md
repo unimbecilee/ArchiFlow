@@ -1,6 +1,6 @@
 # ArchiFlow v3
 
-GED et workflows d'approbation pour l'entreprise — backend **Go**, frontend **Next.js 14**, stockage **MinIO**, temps réel **WebSocket** + **Redis**.
+GED et workflows d'approbation pour l'entreprise — backend **Go**, frontend **Next.js 15**, stockage **MinIO**, recherche **Meilisearch**, temps réel **WebSocket** + **Redis**.
 
 ---
 
@@ -8,7 +8,7 @@ GED et workflows d'approbation pour l'entreprise — backend **Go**, frontend **
 
 | Domaine           | Contenu                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| **Documents**     | Dossiers, import, aperçu PDF/image, versioning, corbeille, recherche (FTS), favoris, verrouillage             |
+| **Documents**     | Dossiers, import, aperçu PDF/image, versioning, corbeille, recherche (Meilisearch + repli Postgres), favoris, verrouillage |
 | **Workflows**     | Validation 2 étapes (Responsable → Administrateur), approbations avec **aperçu + attestation** avant décision |
 | **Collaboration** | Partages, commentaires, tags, notifications in-app + email (SMTP)                                             |
 | **Temps réel**    | WebSocket `GET /api/ws` (défaut) ou SSE legacy ; broker Redis multi-instances                                 |
@@ -60,7 +60,9 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-Attendre que `postgres`, `minio`, `redis` et `backend` soient healthy, puis ouvrir **http://localhost:3000**.
+Attendre que `postgres`, `minio`, `redis` et `backend` (healthcheck `/readyz`) soient healthy, puis ouvrir **http://localhost:3000**.
+
+Le worker (antivirus ClamAV + OCR) démarre avec le stack ; `PYDIO_INTEGRATION_ENABLED=true` active le menu ArchiFlow+ / Cells.
 
 ### URLs
 
@@ -284,6 +286,8 @@ Avant `ENVIRONMENT=production` :
 Script : `./scripts/check-prod-env.sh` (exécute les règles Go `ValidateSecurityForEnv`).
 
 **WebSocket** : le client obtient un ticket court via `POST /api/ws/ticket` (auth JWT), puis `GET /api/ws?ticket=…`. Le JWT long n’apparaît plus dans l’URL.
+
+**CSP** : middleware Next génère un nonce par requête (`script-src` + `'strict-dynamic'`, sans `unsafe-inline` en prod). `unsafe-eval` uniquement en `next dev` (HMR). Les attributs `style={…}` React restent autorisés via `style-src-attr`.
 
 **Pydio dev** : bypass auth API uniquement si `PYDIO_DEV_INSECURE=1` **et** `ENVIRONMENT≠production`. Remplacer l’ancien `PYDIO_SKIP_SIGNATURE_CHECK`.
 

@@ -82,15 +82,21 @@ func (h *DashboardHandler) Stats(c echo.Context) error {
 	}
 	isAdmin := models.RoleIsAdmin(role)
 
-	docCount, _ := h.docRepo.CountActive(userID, isAdmin)
-	trashCount, _ := h.docRepo.CountTrash(userID, isAdmin)
+	docCount, errDocs := h.docRepo.CountActive(userID, isAdmin)
+	trashCount, errTrash := h.docRepo.CountTrash(userID, isAdmin)
+	pendingCount, errPending := h.workflow.PendingApprovalsCount(userID, role)
+	inProgressCount, errProgress := h.workflow.MyInProgressCount(userID)
+	sharedCount, errShared := h.collab.CountSharesForUser(userID)
+	unread, errUnread := h.collab.CountUnread(userID)
+	favorites, errFav := h.favRepo.Count(userID)
 
-	pendingCount, _ := h.workflow.PendingApprovalsCount(userID, role)
-	inProgressCount, _ := h.workflow.MyInProgressCount(userID)
-
-	sharedCount, _ := h.collab.CountSharesForUser(userID)
-	unread, _ := h.collab.CountUnread(userID)
-	favorites, _ := h.favRepo.Count(userID)
+	for _, e := range []error{
+		errDocs, errTrash, errPending, errProgress, errShared, errUnread, errFav,
+	} {
+		if e != nil {
+			c.Logger().Warnf("dashboard stats partial failure: %v", e)
+		}
+	}
 
 	data := map[string]any{
 		"documents":             docCount,

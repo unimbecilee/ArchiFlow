@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"archiflow/backend/internal/models"
@@ -39,7 +40,7 @@ func (h *CollaborationHandler) ensurePolicy(c echo.Context, docID uint, action s
 		return err
 	}
 	if err := h.policy.EnsureCan(userID, roleFromContext(c), docID, action); err != nil {
-		return c.JSON(http.StatusForbidden, map[string]any{
+		return writeJSONDone(c, http.StatusForbidden, map[string]any{
 			"success": false,
 			"error":   "acces refuse (role, partage ou politique de securite)",
 		})
@@ -103,6 +104,8 @@ func shareErrorResponse(err error) (int, string) {
 		return http.StatusBadRequest, "impossible de partager avec vous-même"
 	case errors.Is(err, services.ErrShareForbidden):
 		return http.StatusForbidden, "vous n'avez pas le droit de partager ce document"
+	case errors.Is(err, services.ErrShareMACDenied):
+		return http.StatusForbidden, "le destinataire n'a pas le niveau de classification ou le département requis"
 	default:
 		return http.StatusBadRequest, err.Error()
 	}
@@ -163,7 +166,14 @@ func (h *CollaborationHandler) AddComment(c echo.Context) error {
 	}
 	comment, err := h.collab.AddComment(docID, userID, roleFromContext(c), body.Content, body.ParentID)
 	if err != nil {
-		return c.JSON(http.StatusForbidden, map[string]any{"success": false, "error": err.Error()})
+		msg := err.Error()
+		status := http.StatusForbidden
+		if msg == "commentaire vide" ||
+			strings.HasPrefix(msg, "commentaire trop long") ||
+			msg == "commentaire parent introuvable" {
+			status = http.StatusBadRequest
+		}
+		return c.JSON(status, map[string]any{"success": false, "error": msg})
 	}
 	return c.JSON(http.StatusCreated, map[string]any{"success": true, "comment": comment})
 }
@@ -174,11 +184,18 @@ func (h *CollaborationHandler) DeleteComment(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	docID, err := parseUintParam(c, "id")
+	if err != nil {
+		return err
+	}
 	cid, err := parseUintParam(c, "commentId")
 	if err != nil {
 		return err
 	}
-	if err := h.collab.DeleteComment(cid, userID, roleFromContext(c)); err != nil {
+	if err := h.ensurePolicy(c, docID, services.ActionRead); err != nil {
+		return err
+	}
+	if err := h.collab.DeleteComment(docID, cid, userID, roleFromContext(c)); err != nil {
 		return c.JSON(http.StatusForbidden, map[string]any{"success": false, "error": err.Error()})
 	}
 	return c.JSON(http.StatusOK, map[string]any{"success": true})

@@ -17,8 +17,8 @@ const BASE_URL = __ENV.API_URL || 'http://localhost:5010';
 
 export function setup() {
   const payload = JSON.stringify({
-    email: 'admin@archiflow.local',
-    password: 'Admin1234!',
+    email: __ENV.ADMIN_EMAIL || 'admin@archiflow.local',
+    password: __ENV.ADMIN_PASSWORD || __ENV.PASSWORD || '',
   });
   const res = http.post(`${BASE_URL}/api/auth/login`, payload, {
     headers: { 'Content-Type': 'application/json' },

@@ -1,5 +1,5 @@
 import type { Icon } from "@phosphor-icons/react";
-import { UserCircle, Key } from "@phosphor-icons/react";
+import { UserCircle, Key, ShieldCheck } from "@phosphor-icons/react";
 
 export type SettingsNavItem = {
   title: string;
@@ -22,5 +22,12 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
     description: "Mot de passe",
     path: "/parametres/securite",
     icon: Key,
+  },
+  {
+    title: "Politiques ABAC",
+    description: "Contrôle d'accès attributaire",
+    path: "/parametres/politiques-abac",
+    icon: ShieldCheck,
+    adminOnly: true,
   },
 ];

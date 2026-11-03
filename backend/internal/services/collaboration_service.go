@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"strings"
+	"unicode/utf8"
 
 	"archiflow/backend/internal/authz"
 	"archiflow/backend/internal/config"
@@ -20,7 +21,50 @@ var (
 	ErrShareUserNotFound = errors.New("share_user_not_found")
 	ErrShareSelf         = errors.New("share_self")
 	ErrShareNoTarget     = errors.New("share_no_target")
+	ErrShareMACDenied    = errors.New("share_mac_denied")
 )
+
+var knownSharePerms = map[string]struct{}{
+	models.PermRead:     {},
+	models.PermDownload: {},
+	models.PermWrite:    {},
+	models.PermComment:  {},
+	models.PermShare:    {},
+}
+
+func sanitizeSharePerms(requested []string) []string {
+	out := make([]string, 0, len(requested))
+	seen := map[string]struct{}{}
+	for _, p := range requested {
+		p = strings.TrimSpace(p)
+		if _, ok := knownSharePerms[p]; !ok {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	return out
+}
+
+func intersectPerms(requested, granted []string) []string {
+	if len(requested) == 0 {
+		return nil
+	}
+	grantSet := make(map[string]struct{}, len(granted))
+	for _, g := range granted {
+		grantSet[g] = struct{}{}
+	}
+	out := make([]string, 0, len(requested))
+	for _, r := range requested {
+		if _, ok := grantSet[r]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 type CollaborationService struct {
 	collab       *repository.CollaborationRepository
@@ -121,15 +165,21 @@ func (s *CollaborationService) ShareDocument(docID, sharedByID uint, sharerRole 
 	if err != nil {
 		return err
 	}
-	if doc.OwnerID != sharedByID {
+
+	var sharerGranted []string
+	if doc.OwnerID == sharedByID || models.RoleIsAdmin(sharerRole) {
+		sharerGranted = []string{models.PermRead, models.PermDownload, models.PermWrite, models.PermComment, models.PermShare}
+	} else {
 		share, shareErr := s.collab.FindShare(docID, sharedByID)
 		if shareErr != nil {
 			return ErrShareForbidden
 		}
-		if !s.requirePerm(decodePerms(share.Permissions), models.PermShare) {
+		sharerGranted = decodePerms(share.Permissions)
+		if !s.requirePerm(sharerGranted, models.PermShare) {
 			return ErrShareForbidden
 		}
 	}
+
 	var target *models.User
 	if targetUserID > 0 {
 		target, err = s.userRepo.GetByID(targetUserID)
@@ -142,8 +192,16 @@ func (s *CollaborationService) ShareDocument(docID, sharedByID uint, sharerRole 
 	if target.ID == sharedByID {
 		return ErrShareSelf
 	}
+	// Ne pas créer un partage que le destinataire ne pourra jamais ouvrir (MAC).
+	if authz.MACDeny(doc, target.ID, target.Role, s.userRepo) {
+		return ErrShareMACDenied
+	}
 	if len(perms) == 0 {
 		perms = []string{models.PermRead, models.PermDownload}
+	}
+	perms = intersectPerms(sanitizeSharePerms(perms), sharerGranted)
+	if len(perms) == 0 || !s.requirePerm(perms, models.PermRead) {
+		return ErrShareForbidden
 	}
 	share := &models.DocumentShare{
 		DocumentID:   docID,
@@ -165,32 +223,40 @@ func (s *CollaborationService) ListSharedWithMe(userID uint) ([]map[string]any, 
 	if err != nil {
 		return nil, err
 	}
+	user, _ := s.userRepo.GetByID(userID)
+	role := models.RoleUser
+	if user != nil && user.Role != "" {
+		role = user.Role
+	}
 	out := make([]map[string]any, 0, len(shares))
 	for _, sh := range shares {
 		doc := sh.Document
 		if doc == nil {
 			continue
 		}
+		if authz.MACDeny(doc, userID, role, s.userRepo) {
+			continue
+		}
 		perms := decodePerms(sh.Permissions)
 		canWrite := s.requirePerm(perms, models.PermWrite)
 		out = append(out, map[string]any{
-			"id":                 doc.ID,
-			"titre":              doc.Title,
-			"description":        doc.Description,
-			"taille":             doc.Size,
-			"taille_formatee":    FormatFileSize(doc.Size),
-			"mime_type":          doc.MimeType,
-			"file_name":          doc.FileName,
-			"previewable":        IsPreviewable(doc.MimeType, doc.FileName),
-			"editable":           IsEditableDocument(doc.MimeType, doc.FileName),
-			"office_editable":    IsOfficeDocument(doc.MimeType, doc.FileName),
-			"status":             doc.Status,
-			"is_locked":          doc.LockedByID != nil,
-			"can_write":          canWrite,
-			"date_creation":      doc.CreatedAt,
-			"permissions":        perms,
-			"date_partage":       sh.CreatedAt,
-			"proprietaire_id":    doc.OwnerID,
+			"id":              doc.ID,
+			"titre":           doc.Title,
+			"description":     doc.Description,
+			"taille":          doc.Size,
+			"taille_formatee": FormatFileSize(doc.Size),
+			"mime_type":       doc.MimeType,
+			"file_name":       doc.FileName,
+			"previewable":     IsPreviewable(doc.MimeType, doc.FileName),
+			"editable":        IsEditableDocument(doc.MimeType, doc.FileName),
+			"office_editable": IsOfficeDocument(doc.MimeType, doc.FileName),
+			"status":          doc.Status,
+			"is_locked":       doc.LockedByID != nil,
+			"can_write":       canWrite,
+			"date_creation":   doc.CreatedAt,
+			"permissions":     perms,
+			"date_partage":    sh.CreatedAt,
+			"proprietaire_id": doc.OwnerID,
 		})
 	}
 	return out, nil
@@ -204,10 +270,31 @@ func (s *CollaborationService) ListComments(docID, userID uint, role string) ([]
 	return s.collab.ListComments(docID)
 }
 
+const maxCommentRunes = 4000
+
 func (s *CollaborationService) AddComment(docID, userID uint, role string, content string, parentID *uint) (*models.DocumentComment, error) {
 	ok, perms, _ := s.CanAccess(docID, userID, role)
 	if !ok || !s.requirePerm(perms, models.PermComment) {
 		return nil, errors.New("forbidden")
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return nil, errors.New("commentaire vide")
+	}
+	if utf8.RuneCountInString(content) > maxCommentRunes {
+		return nil, fmt.Errorf("commentaire trop long (max %d caractères)", maxCommentRunes)
+	}
+	if parentID != nil && *parentID > 0 {
+		parent, err := s.collab.GetComment(*parentID)
+		if err != nil || parent.DocumentID != docID {
+			return nil, errors.New("commentaire parent introuvable")
+		}
+		// Une seule profondeur de fil : répondre à une réponse rattache au parent racine.
+		if parent.ParentID != nil {
+			parentID = parent.ParentID
+		}
+	} else {
+		parentID = nil
 	}
 	c := &models.DocumentComment{
 		DocumentID: docID,
@@ -218,20 +305,89 @@ func (s *CollaborationService) AddComment(docID, userID uint, role string, conte
 	if err := s.collab.CreateComment(c); err != nil {
 		return nil, err
 	}
-	doc, _ := s.docRepo.FindByID(docID)
-	if doc != nil && doc.OwnerID != userID {
-		_ = s.notifyUser(doc.OwnerID, "COMMENT", "Nouveau commentaire", content, fmt.Sprintf("/documents/%d", docID))
+	created, err := s.collab.GetComment(c.ID)
+	if err != nil {
+		return nil, err
 	}
-	return s.collab.GetComment(c.ID)
+	s.notifyCommentRecipients(docID, userID, created)
+	return created, nil
 }
 
-func (s *CollaborationService) DeleteComment(commentID, userID uint, role string) error {
+func (s *CollaborationService) notifyCommentRecipients(docID, authorID uint, comment *models.DocumentComment) {
+	doc, err := s.docRepo.FindByID(docID)
+	if err != nil || doc == nil {
+		return
+	}
+	preview := comment.Content
+	if utf8.RuneCountInString(preview) > 160 {
+		preview = string([]rune(preview)[:157]) + "…"
+	}
+	authorLabel := fmt.Sprintf("utilisateur #%d", authorID)
+	if comment.Author != nil && comment.Author.Email != "" {
+		authorLabel = comment.Author.Email
+	}
+	title := "Nouveau commentaire"
+	if comment.ParentID != nil {
+		title = "Réponse à un commentaire"
+	}
+	msg := fmt.Sprintf("%s sur « %s » : %s", authorLabel, doc.Title, preview)
+	link := fmt.Sprintf("/documents/%d?tab=activite", docID)
+
+	seen := map[uint]struct{}{authorID: {}}
+	notify := func(uid uint) {
+		if uid == 0 {
+			return
+		}
+		if _, ok := seen[uid]; ok {
+			return
+		}
+		seen[uid] = struct{}{}
+		u, err := s.userRepo.GetByID(uid)
+		role := models.RoleUser
+		if err == nil && u != nil && u.Role != "" {
+			role = u.Role
+		}
+		if authz.MACDeny(doc, uid, role, s.userRepo) {
+			return
+		}
+		_ = s.notifyUser(uid, "COMMENT", title, msg, link)
+	}
+
+	notify(doc.OwnerID)
+	if comment.ParentID != nil {
+		if parent, err := s.collab.GetComment(*comment.ParentID); err == nil {
+			notify(parent.AuthorID)
+		}
+	}
+	if shares, err := s.collab.ListSharesForDocument(docID); err == nil {
+		for _, sh := range shares {
+			if !s.requirePerm(decodePerms(sh.Permissions), models.PermComment) &&
+				!s.requirePerm(decodePerms(sh.Permissions), models.PermRead) {
+				continue
+			}
+			notify(sh.SharedWithID)
+		}
+	}
+}
+
+func (s *CollaborationService) DeleteComment(docID, commentID, userID uint, role string) error {
 	c, err := s.collab.GetComment(commentID)
 	if err != nil {
 		return err
 	}
+	if c.DocumentID != docID {
+		return errors.New("forbidden")
+	}
+	ok, perms, _ := s.CanAccess(docID, userID, role)
+	if !ok || !s.requirePerm(perms, models.PermRead) {
+		return errors.New("forbidden")
+	}
 	if !models.RoleIsAdmin(role) && c.AuthorID != userID {
 		return errors.New("forbidden")
+	}
+	// Supprimer aussi les réponses du fil si on efface la racine.
+	if c.ParentID == nil {
+		_ = s.collab.DeleteCommentReplies(c.ID)
 	}
 	return s.collab.DeleteComment(commentID)
 }

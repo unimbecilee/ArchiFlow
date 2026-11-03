@@ -47,6 +47,13 @@ go.work
 .env
 .env.local
 
+# Frontend / build artifacts
+frontend/.next/
+**/.next/
+*.tsbuildinfo
+.preview-test.bin
+frontend/tsconfig.tsbuildinfo
+
 # Uploads directory (fichiers uploadés)
 uploads/
 *.upload
