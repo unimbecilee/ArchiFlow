@@ -112,6 +112,10 @@ func (r *CollaborationRepository) CreateVersion(v *models.DocumentVersion) error
 	return r.db.Create(v).Error
 }
 
+func (r *CollaborationRepository) UpdateVersion(v *models.DocumentVersion) error {
+	return r.db.Save(v).Error
+}
+
 func (r *CollaborationRepository) GetVersion(id uint) (*models.DocumentVersion, error) {
 	var v models.DocumentVersion
 	err := r.db.First(&v, id).Error

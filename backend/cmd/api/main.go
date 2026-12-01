@@ -60,10 +60,11 @@ func main() {
 		&models.UserRefreshToken{},
 		&models.Folder{},
 		&models.Document{},
-		&models.ArchiveRequest{},
-		&models.PydioArchiveRequest{},
-		&models.PydioWebhookLog{},
-		&models.PydioDocumentSync{},
+		&models.DocumentSignature{},
+		&models.AutomationRule{},
+		&models.DocumentEditSession{},
+		&models.DocumentEditParticipant{},
+		&models.AutomationRun{},
 		&models.Workflow{},
 		&models.WorkflowStep{},
 		&models.WorkflowApprover{},
@@ -75,7 +76,8 @@ func main() {
 		&models.FileRequest{},
 		&models.FileRequestUpload{},
 		&models.WorkflowDelegation{},
-		&models.WorkflowSLA{},
+		&models.WorkflowEvent{},
+		&models.WorkflowConsultation{},
 		&models.RetentionPolicy{},
 		&models.LegalHold{},
 		&models.NotificationPreference{},
@@ -91,6 +93,7 @@ func main() {
 		&models.AccessPolicy{},
 		&models.UploadSession{},
 		&models.UploadPart{},
+		&models.PasswordResetToken{},
 	); err != nil {
 		logger.Fatal("Failed to migrate database", zap.Error(err))
 	}
@@ -130,9 +133,6 @@ func main() {
 			if err := config.EnsureBucket(cfg.MinioDocumentsBucket); err != nil {
 				logger.Warn("EnsureBucket documents failed", zap.Error(err))
 			}
-			if err := config.EnsureBucket(cfg.MinioArchivesBucket); err != nil {
-				logger.Warn("EnsureBucket archives failed", zap.Error(err))
-			}
 			if err := config.EnsureBucket(cfg.MinioSFTPInboxBucket); err != nil {
 				logger.Warn("EnsureBucket sftp inbox failed", zap.Error(err))
 			}
@@ -171,31 +171,26 @@ func main() {
 	folderRepo := repository.NewFolderRepository(db)
 	documentRepo := repository.NewDocumentRepository(db)
 	uploadRepo := repository.NewUploadRepository(db)
-	archiveRepo := repository.NewArchiveRepository(db)
 	workflowRepo := repository.NewWorkflowRepository(db)
 	collabRepo := repository.NewCollaborationRepository(db)
 	favRepo := repository.NewFavoriteRepository(db)
 
 	emailService := services.NewEmailService()
-	pydioIntegration := services.NewPydioIntegrationService()
-	userPydioSync := services.NewUserPydioSync(pydioIntegration, userRepo)
 	sftpRepo := repository.NewSftpRepository(db)
 	sftpGoAdmin := services.NewSftpGoAdminClient()
 	userSftpGoSync := services.NewUserSftpGoSync(sftpGoAdmin, userRepo, sftpRepo)
 	auditService := services.NewAuditService(sftpRepo)
-	seed.DefaultWorkflows(db)
-	seed.EnsureValidationWorkflowApprovers(db)
-	seed.DefaultAdmin(db, userPydioSync)
+	seed.SyncSystemWorkflows(db)
+	seed.DefaultAdmin(db)
 	seed.BackfillSftpDefaults(db)
 	sessionService := services.NewSessionService(userRepo, refreshTokenRepo, jwtUtil)
-	authService := services.NewAuthService(userRepo, jwtUtil, sessionService, userPydioSync, userSftpGoSync)
+	authService := services.NewAuthService(userRepo, jwtUtil, sessionService, userSftpGoSync)
 	folderService := services.NewFolderService(folderRepo, documentRepo)
 	documentService := services.NewDocumentService(documentRepo, folderRepo, cfg.MinioDocumentsBucket)
 	retentionService := services.NewRetentionService(db)
 	searchService := services.NewSearchService(documentRepo)
 	documentService.SetRetention(retentionService)
 	documentService.SetSearch(searchService)
-	archiveService := services.NewArchiveService(archiveRepo, cfg.MinioArchivesBucket)
 	rtHub := realtime.NewHub()
 	rtBroker, closeBroker, brokerErr := realtime.NewBroker(rtHub, os.Getenv("REDIS_URL"))
 	if brokerErr != nil {
@@ -210,17 +205,27 @@ func main() {
 	uploadService := services.NewUploadService(uploadRepo, documentRepo, folderRepo, uploadQuotaService, notificationRealtime, cfg.MinioDocumentsBucket)
 	notificationService := services.NewNotificationService(collabRepo, emailService, userRepo, notificationRealtime)
 	workflowService := services.NewWorkflowService(workflowRepo, documentRepo, collabRepo, userRepo, notificationService, workflowRealtime)
-	if n := workflowService.RepairStuckInstances(); n > 0 {
-		logger.Info("Repaired stuck workflow instances", zap.Int("count", n))
-	}
-	if n := workflowService.NotifyStalePendingApprovals(); n > 0 {
-		logger.Info("Sent stale workflow reminders", zap.Int("count", n))
+	signatureService := services.NewSignatureService(db, documentRepo, userRepo, services.NewMFAService())
+	workflowService.SetArchiveSealer(func(docID uint) {
+		if err := signatureService.SealDocument(context.Background(), docID); err != nil {
+			logger.Warn("scellement à l'archivage impossible", zap.Uint("document", docID), zap.Error(err))
+		}
+	})
+	automationService := services.NewAutomationService(db, folderRepo, collabRepo, workflowService)
+	delegationService := services.NewWorkflowDelegationService(workflowRepo, userRepo, notificationService, workflowRealtime)
+	// Rattrapage au démarrage ; l'automatisation périodique (rappels, escalades) tourne dans le worker.
+	if rep := workflowService.RunAutomation(); rep.Repaired+rep.Reminders+rep.Escalations > 0 {
+		logger.Info("Workflow automation at startup",
+			zap.Int("repaired", rep.Repaired), zap.Int("reminders", rep.Reminders), zap.Int("escalations", rep.Escalations))
 	}
 	collaborationService := services.NewCollaborationService(collabRepo, documentRepo, userRepo, workflowRepo, cfg.MinioDocumentsBucket, notificationRealtime)
 	policyService := services.NewPolicyService(collaborationService, documentRepo, userRepo, sftpRepo)
+	versionPublisher := services.NewVersionPublisher(collaborationService, policyService)
+	uploadService.SetVersionPublisher(versionPublisher)
+	collaborationService.SetNotifier(notificationService)
 	officeService := services.NewOfficeService(collaborationService, userRepo, policyService)
 	favoriteService := services.NewFavoriteService(favRepo, documentRepo, collaborationService)
-	adminService := services.NewAdminService(userRepo, userPydioSync, userSftpGoSync, emailService, sessionService, policyService)
+	adminService := services.NewAdminService(userRepo, userSftpGoSync, emailService, sessionService, policyService)
 	accessPolicyService := services.NewAccessPolicyService(sftpRepo, policyService)
 	sftpAuthService := services.NewSftpGoAuthService(userRepo, sftpRepo, auditService)
 	sftpIngestService := services.NewSFTPIngestService(
@@ -230,24 +235,39 @@ func main() {
 	sftpgoUploadClient := services.NewSFTPGoUploadClient()
 	uploadTokenService := services.NewUploadTokenService(sftpgoUploadClient, folderService, userRepo, uploadQuotaService)
 
+	editSessionService := services.NewEditSessionService(db, userRepo)
+	if vp, ok := versionPublisher.(interface{ SetEditSessions(*services.EditSessionService) }); ok {
+		vp.SetEditSessions(editSessionService)
+	}
+	workflowService.SetEditGuard(func(docID, userID uint) error {
+		return editSessionService.Check(context.Background(), docID, userID)
+	})
 	mfaService := services.NewMFAService()
 	shareService := services.NewShareService(
 		repository.NewShareRepository(db),
 		config.MinioClient,
 		cfg.MinioDocumentsBucket,
 	)
+	shareService.SetEditGuard(editSessionService.Check)
 	oidcService, oidcErr := services.NewOIDCService(context.Background())
 	if oidcErr != nil {
 		logger.Warn("OIDC unavailable", zap.Error(oidcErr))
 	}
 	scimService := services.NewSCIMService(userRepo)
 	authHandler := handlers.NewAuthHandler(authService, auditService)
+	shareService.SetNotifier(notificationService)
 	shareHandler := handlers.NewShareHandler(shareService, auditService)
+	publicLinkHandler := handlers.NewPublicLinkHandler(shareService)
+	passwordResetHandler := handlers.NewPasswordResetHandler(
+		services.NewPasswordResetService(db, userRepo, emailService, sessionService), auditService)
 	mfaHandler := handlers.NewMFAHandler(mfaService, authService)
 	oidcHandler := handlers.NewOIDCHandler(oidcService, authService)
 	scimHandler := handlers.NewSCIMHandler(scimService)
 	folderHandler := handlers.NewFolderHandler(folderService)
 	documentHandler := handlers.NewDocumentHandler(documentService, collaborationService, policyService, auditService)
+	documentHandler.SetConsultationRecorder(workflowService)
+	automationHandler := handlers.NewAutomationHandler(automationService)
+	signatureHandler := handlers.NewSignatureHandler(signatureService, policyService, auditService)
 	retentionHandler := handlers.NewRetentionHandler(retentionService, documentService, policyService)
 	uploadHandler := handlers.NewUploadHandler(uploadService)
 	uploadTokenHandler := handlers.NewUploadTokenHandler(uploadTokenService)
@@ -255,12 +275,13 @@ func main() {
 	favoriteHandler := handlers.NewFavoriteHandler(favoriteService, documentHandler)
 	adminHandler := handlers.NewAdminHandler(adminService, auditService)
 	accessPolicyHandler := handlers.NewAccessPolicyHandler(accessPolicyService, auditService)
-	archivesHandler := handlers.NewArchivesRequestsHandler(archiveService)
-	pydioHandler := handlers.NewPydioHandler(archiveService, documentService)
-	integrationsHandler := handlers.NewIntegrationsHandler(pydioIntegration, userPydioSync)
 	sftpGoHandler := handlers.NewSftpGoHandler(sftpAuthService, sftpIngestService, auditService)
-	workflowHandler := handlers.NewWorkflowHandler(workflowService, auditService)
+	workflowHandler := handlers.NewWorkflowHandler(workflowService, delegationService, auditService)
+	workflowHandler.SetPolicy(policyService)
 	adminWorkflowHandler := handlers.NewAdminWorkflowHandler(workflowService)
+	officeService.SetEditSessions(editSessionService)
+	editSessionHandler := handlers.NewEditSessionHandler(editSessionService)
+	editLock := handlers.EditLockGuard(editSessionService)
 	officeHandler := handlers.NewOfficeHandler(officeService, auditService)
 	dashboardHandler := handlers.NewDashboardHandler(documentRepo, collabRepo, favRepo, workflowService)
 	healthHandler := handlers.NewHealthHandler(db, cfg.MinioDocumentsBucket)
@@ -291,6 +312,19 @@ func main() {
 	authPublic.POST("/register", authHandler.Register)
 	authPublic.POST("/login", authHandler.Login)
 	authPublic.POST("/verify-mfa", authHandler.VerifyMFA)
+	authPublic.POST("/forgot-password", passwordResetHandler.Forgot)
+	authPublic.POST("/reset-password", passwordResetHandler.Reset)
+
+	// Liens publics (sans compte) : partage externe et dépôt de fichiers.
+	linkOpen := middleware.PublicLinkRateLimit(10, 10)
+	linkUse := middleware.PublicLinkRateLimit(120, 60)
+	public := api.Group("/public")
+	public.POST("/shares/:token/open", publicLinkHandler.OpenShare, linkOpen)
+	public.GET("/shares/:token/preview", publicLinkHandler.PreviewShare, linkUse)
+	public.GET("/shares/:token/download", publicLinkHandler.DownloadShare, linkUse)
+	public.POST("/file-requests/:token/open", publicLinkHandler.OpenDeposit, linkOpen)
+	public.POST("/file-requests/:token/uploads", publicLinkHandler.PrepareDeposit, linkUse)
+	public.POST("/file-requests/:token/uploads/complete", publicLinkHandler.CompleteDeposit, linkUse)
 	// OIDC SSO
 	api.GET("/auth/oidc/login", oidcHandler.Login)
 	api.GET("/auth/oidc/callback", oidcHandler.Callback)
@@ -307,8 +341,11 @@ func main() {
 	e.GET("/s/:token/download", shareHandler.DownloadShare)
 	e.GET("/s/:token/preview", shareHandler.PreviewShare)
 	e.POST("/s/file-request/upload", shareHandler.UploadFileRequestMultipart)
-	authPublic.POST("/refresh", authHandler.RefreshToken)
-	authPublic.POST("/logout", authHandler.ClearSession)
+	// Refresh/logout : appelés à chaque chargement de page et protégés par un cookie
+	// non devinable ; ils ne partagent pas le plafond anti force brute du login.
+	authSession := middleware.SessionRateLimit()
+	api.POST("/auth/refresh", authHandler.RefreshToken, authSession)
+	api.POST("/auth/logout", authHandler.ClearSession, authSession)
 
 	// WebSocket : ticket court dans ws_handler (POST /api/ws/ticket pour obtenir le ticket)
 	api.GET("/ws", wsHandler.Connect)
@@ -318,6 +355,8 @@ func main() {
 	api.POST("/office/callback/:id/:token", officeHandler.Callback, middleware.OnlyOfficeCircuitBreaker())
 	api.GET("/wopi/files/:id", officeHandler.WopiCheckFileInfo, middleware.CollaboraCircuitBreaker())
 	api.GET("/wopi/files/:id/contents", officeHandler.WopiGetFile, middleware.CollaboraCircuitBreaker())
+	api.GET("/wopi/versions/:vid", officeHandler.WopiVersionCheckFileInfo, middleware.CollaboraCircuitBreaker())
+	api.GET("/wopi/versions/:vid/contents", officeHandler.WopiVersionGetFile, middleware.CollaboraCircuitBreaker())
 	api.POST("/wopi/files/:id/contents", officeHandler.WopiPutFile, middleware.CollaboraCircuitBreaker())
 
 	// SFTPGo MFT — external auth + webhooks (pas de JWT utilisateur).
@@ -347,8 +386,6 @@ func main() {
 	protected.GET("/auth/me", authHandler.GetMe)
 	protected.PUT("/auth/me", authHandler.UpdateProfile)
 	protected.PUT("/auth/change-password", authHandler.ChangePassword)
-	protected.GET("/integrations/pydio", integrationsHandler.GetPydioConfig, middleware.PydioCircuitBreaker())
-	protected.GET("/integrations/pydio/sso-launch", integrationsHandler.PydioSSOLaunch, middleware.PydioCircuitBreaker())
 
 	// MFA endpoints (protected)
 	mfaProtected := protected.Group("/mfa")
@@ -392,6 +429,9 @@ func main() {
 	protected.GET("/shares", shareHandler.ListShares)
 	protected.DELETE("/shares/:id", shareHandler.RevokeShare)
 	protected.POST("/file-requests", shareHandler.CreateFileRequest)
+	protected.GET("/file-requests", shareHandler.ListFileRequests)
+	protected.GET("/file-requests/:id/uploads", shareHandler.FileRequestUploads)
+	protected.DELETE("/file-requests/:id", shareHandler.CloseFileRequest)
 
 	protected.POST("/upload/sessions", uploadHandler.InitSession, middleware.UploadInitRateLimit())
 	mpuControl := middleware.UploadMPUControlRateLimit()
@@ -403,23 +443,29 @@ func main() {
 	protected.POST("/upload/token", uploadTokenHandler.MintToken, middleware.SftpGoJWTMintRateLimit())
 	protected.POST("/upload/token/refresh", uploadTokenHandler.RefreshToken, middleware.SftpGoJWTMintRateLimit())
 
-	protected.POST("/documents/:id/restore", documentHandler.Restore)
-	protected.DELETE("/documents/:id/purge", documentHandler.Purge)
+	protected.POST("/documents/:id/restore", documentHandler.Restore, editLock)
+	protected.DELETE("/documents/:id/purge", documentHandler.Purge, editLock)
 	protected.GET("/documents/:id/hold", retentionHandler.Status)
 	protected.POST("/documents/:id/hold", retentionHandler.Hold)
 	protected.POST("/documents/:id/hold/:holdId/release", retentionHandler.Release)
-	protected.POST("/documents/:id/lock", documentHandler.Lock)
-	protected.DELETE("/documents/:id/lock", documentHandler.Unlock)
+	protected.GET("/documents/:id/signatures", signatureHandler.List)
+	protected.POST("/documents/:id/signatures", signatureHandler.Sign, editLock, middleware.ReauthRateLimit(10, 5))
+	protected.POST("/documents/:id/lock", documentHandler.Lock, editLock)
+	protected.DELETE("/documents/:id/lock", documentHandler.Unlock, editLock)
 	protected.GET("/documents/:id/favorite", favoriteHandler.Status)
 	protected.POST("/documents/:id/favorite", favoriteHandler.Add)
 	protected.DELETE("/documents/:id/favorite", favoriteHandler.Remove)
-	protected.GET("/documents/:id/content", collaborationHandler.GetDocumentContent)
+	protected.GET("/documents/:id/content", collaborationHandler.GetDocumentContent, editLock)
 	protected.GET("/documents/:id/office/config", officeHandler.EditorConfig)
+	protected.GET("/documents/:id/edit-session", editSessionHandler.Status)
+	protected.POST("/documents/:id/edit-session/heartbeat", editSessionHandler.Heartbeat)
+	protected.POST("/documents/:id/edit-session/leave", editSessionHandler.Leave)
 	protected.GET("/documents/:id", documentHandler.Get)
-	protected.PATCH("/documents/:id", documentHandler.Patch)
-	protected.GET("/documents/:id/download", documentHandler.Download)
-	protected.GET("/documents/:id/preview", documentHandler.Preview)
-	protected.DELETE("/documents/:id", documentHandler.Delete)
+	protected.PATCH("/documents/:id", documentHandler.Patch, editLock)
+	protected.GET("/documents/:id/download", documentHandler.Download, editLock)
+	protected.GET("/documents/:id/download-url", documentHandler.DownloadURL, editLock)
+	protected.GET("/documents/:id/preview", documentHandler.Preview, editLock)
+	protected.DELETE("/documents/:id", documentHandler.Delete, editLock)
 
 	protected.GET("/workflows", workflowHandler.ListWorkflows)
 	protected.POST("/workflows/:id/start", workflowHandler.Start)
@@ -433,18 +479,26 @@ func main() {
 	protected.GET("/workflows/instances/:id", workflowHandler.GetInstance)
 	protected.POST("/workflows/instances/:id/approve", workflowHandler.Approve, middleware.Idempotency(db))
 	protected.POST("/workflows/instances/:id/reject", workflowHandler.Reject, middleware.Idempotency(db))
+	protected.POST("/workflows/instances/:id/return", workflowHandler.Return, middleware.Idempotency(db))
+	protected.POST("/workflows/instances/:id/resubmit", workflowHandler.Resubmit)
 	protected.POST("/workflows/instances/:id/cancel", workflowHandler.Cancel)
+	protected.GET("/workflows/route", workflowHandler.Route)
+	protected.GET("/workflows/delegates", workflowHandler.ListDelegates)
+	protected.GET("/workflows/delegations", workflowHandler.ListDelegations)
+	protected.POST("/workflows/delegations", workflowHandler.CreateDelegation)
+	protected.DELETE("/workflows/delegations/:id", workflowHandler.RevokeDelegation)
 
 	protected.GET("/documents/shared-with-me", collaborationHandler.SharedWithMe)
-	protected.POST("/documents/:id/share", collaborationHandler.Share, middleware.Idempotency(db))
+	protected.POST("/documents/:id/share", collaborationHandler.Share, editLock, middleware.Idempotency(db))
 	protected.GET("/documents/:id/comments", collaborationHandler.ListComments)
 	protected.POST("/documents/:id/comments", collaborationHandler.AddComment)
 	protected.DELETE("/documents/:id/comments/:commentId", collaborationHandler.DeleteComment)
-	protected.GET("/documents/:id/versions/:versionId/download", collaborationHandler.DownloadVersion)
-	protected.GET("/documents/:id/versions/:versionId/preview", collaborationHandler.PreviewVersion)
+	protected.GET("/documents/:id/versions/:versionId/download", collaborationHandler.DownloadVersion, editLock)
+	protected.GET("/documents/:id/versions/:versionId/preview", collaborationHandler.PreviewVersion, editLock)
+	protected.POST("/documents/:id/versions/:versionId/restore", collaborationHandler.RestoreVersion, editLock)
 	protected.GET("/documents/:id/versions", collaborationHandler.ListVersions)
-	protected.POST("/documents/:id/versions", collaborationHandler.UploadVersion)
-	protected.POST("/documents/:id/versions/edit", collaborationHandler.SaveDocumentEdit)
+	protected.POST("/documents/:id/versions", collaborationHandler.UploadVersion, editLock)
+	protected.POST("/documents/:id/versions/edit", collaborationHandler.SaveDocumentEdit, editLock)
 	protected.GET("/documents/:id/tags", collaborationHandler.GetDocumentTags)
 	protected.POST("/documents/:id/tags", collaborationHandler.AddDocumentTag)
 	protected.DELETE("/documents/:id/tags/:tagId", collaborationHandler.RemoveDocumentTag)
@@ -465,11 +519,15 @@ func main() {
 	admin.PUT("/users/:id", adminHandler.PutUser)
 	admin.PATCH("/users/:id", adminHandler.PatchUser)
 	admin.POST("/users/:id/resend-credentials", adminHandler.ResendCredentials)
-	admin.POST("/users/:id/sync-pydio", adminHandler.SyncPydio)
 	admin.POST("/users/:id/service-accounts", adminHandler.CreateServiceAccount)
 	admin.GET("/users/:id/service-accounts", adminHandler.ListServiceAccounts)
 	admin.DELETE("/users/:id", adminHandler.DeleteUser)
 
+	admin.GET("/automation-rules", automationHandler.List)
+	admin.POST("/automation-rules", automationHandler.Create)
+	admin.PUT("/automation-rules/:id", automationHandler.Update)
+	admin.DELETE("/automation-rules/:id", automationHandler.Delete)
+	admin.GET("/automation-rules/:id/runs", automationHandler.Runs)
 	admin.GET("/audit/verify", adminHandler.AuditVerify)
 	admin.GET("/feature-flags", adminHandler.FeatureFlags)
 
@@ -487,22 +545,6 @@ func main() {
 	admin.PUT("/access-policies/:id", accessPolicyHandler.Update)
 	admin.DELETE("/access-policies/:id", accessPolicyHandler.Delete)
 
-	pydioAPI := e.Group("/api/v1")
-	pydioAPI.Use(middleware.PydioAPIRateLimit())
-	pydioAPI.Use(middleware.PydioAPIAuth())
-	pydioAPI.POST("/archives-requests", archivesHandler.Create)
-	pydioAPI.GET("/archives-requests", archivesHandler.List)
-	pydioAPI.GET("/pydio/health", pydioHandler.Health)
-	pydioAPI.GET("/pydio/stats", pydioHandler.Stats)
-	pydioAPI.POST("/pydio/archive-requests", pydioHandler.CreateArchiveRequest)
-	pydioAPI.GET("/pydio/archive-requests", pydioHandler.ListArchiveRequests)
-	pydioAPI.POST("/pydio/documents/sync", pydioHandler.SyncDocument)
-	pydioAPI.GET("/pydio/documents/sync", pydioHandler.ListSync)
-	pydioAPI.DELETE("/pydio/documents/sync/:node_id", pydioHandler.DeleteSync)
-	pydioAPI.POST("/pydio/webhooks/node-created", pydioHandler.WebhookNodeCreated)
-	pydioAPI.POST("/pydio/webhooks/node-updated", pydioHandler.WebhookNodeUpdated)
-	pydioAPI.POST("/pydio/webhooks/node-deleted", pydioHandler.WebhookNodeDeleted)
-
 	e.GET("/health", healthHandler.Liveness)
 	e.GET("/readyz", healthHandler.Ready)
 
@@ -510,6 +552,9 @@ func main() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
+			if n := shareService.CleanupAbandonedDeposits(context.Background()); n > 0 {
+				logger.Info("removed abandoned deposits", zap.Int("count", n))
+			}
 			if n, err := uploadService.CleanupExpired(context.Background()); err != nil {
 				logger.Warn("upload cleanup failed", zap.Error(err))
 			} else if n > 0 {

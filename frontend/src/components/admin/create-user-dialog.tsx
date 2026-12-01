@@ -74,11 +74,12 @@ export function CreateUserDialog({
       setDone(true);
       setSuccess(
         res.email_sent
-          ? `Compte cree. E-mail en cours d'envoi a ${res.user.email}.`
-          : `Compte cree. E-mail non envoye (SMTP inactif) — voir logs serveur.`,
+          ? `Compte cree. Identifiants envoyes a ${res.user.email}.`
+          : `Compte cree, mais l'e-mail n'est pas parti : verifiez la configuration SMTP puis utilisez « Renvoyer identifiants » sur sa fiche.`,
       );
       onCreated();
-      setTimeout(() => handleClose(), 2200);
+      // Un échec d'envoi doit rester lisible : la fenêtre reste alors ouverte.
+      if (res.email_sent) setTimeout(() => handleClose(), 2200);
     } catch (err: unknown) {
       const ax = err as {
         response?: {
@@ -130,8 +131,7 @@ export function CreateUserDialog({
                   Creer un utilisateur
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Provisioning ArchiFlow et ArchiFlow + (collaboration). Mot de
-                  passe temporaire par e-mail.
+                  Mot de passe temporaire envoye par e-mail.
                 </p>
               </div>
               <button

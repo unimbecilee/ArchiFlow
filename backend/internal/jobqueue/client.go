@@ -60,6 +60,7 @@ const (
 	TypeWorkflowRemind  = "workflow:remind"
 	TypeSearchIndex     = "search:index"
 	TypeSearchDelete    = "search:delete"
+	TypeAutomationRun   = "automation:evaluate"
 )
 
 type AntivirusScanPayload struct {
@@ -182,4 +183,11 @@ func NewSearchDeleteTask(payload SearchIndexPayload) (*asynq.Task, error) {
 		return nil, err
 	}
 	return asynq.NewTask(TypeSearchDelete, data), nil
+}
+func NewAutomationRunTask(payload SearchIndexPayload) (*asynq.Task, error) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return asynq.NewTask(TypeAutomationRun, data), nil
 }

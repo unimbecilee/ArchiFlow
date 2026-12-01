@@ -73,6 +73,7 @@ type CollaborationService struct {
 	workflowRepo *repository.WorkflowRepository
 	bucket       string
 	realtime     *NotificationRealtime
+	notifier     *NotificationService
 }
 
 func NewCollaborationService(
@@ -110,8 +111,16 @@ func (s *CollaborationService) CanAccess(docID, userID uint, role string) (bool,
 		return false, nil, err
 	}
 
-	// MAC / ABAC département (avant RBAC classique)
+	// MAC / ABAC département (avant RBAC classique). Exception ciblée : l'approbateur habilité sur
+	// l'étape en cours d'une validation (direct, délégué ou cible d'escalade) doit pouvoir lire ce
+	// qu'il valide, y compris un document confidentiel — en lecture seule et tant que la validation
+	// court. Sans cela, l'étape de contrôle de confidentialité serait impossible à exécuter.
 	if authz.MACDeny(doc, userID, role, s.userRepo) {
+		if doc.Status == models.DocumentStatusValidation && s.workflowRepo != nil {
+			if ok, err := s.workflowRepo.UserMayAccessDocumentForWorkflow(docID, userID, role); err == nil && ok {
+				return true, []string{models.PermRead, models.PermDownload, models.PermComment}, nil
+			}
+		}
 		return false, nil, nil
 	}
 
@@ -125,9 +134,11 @@ func (s *CollaborationService) CanAccess(docID, userID uint, role string) (bool,
 	if role == models.RoleArchivist {
 		return true, []string{models.PermRead, models.PermDownload, models.PermComment}, nil
 	}
+	// Pendant une validation, les approbateurs lisent, téléchargent et peuvent écrire dans la discussion
+	// (poser une question au demandeur) ; ils ne modifient rien.
 	if doc.Status == models.DocumentStatusValidation {
 		if role == models.RoleValidator || role == models.RoleManager {
-			return true, []string{models.PermRead, models.PermDownload}, nil
+			return true, []string{models.PermRead, models.PermDownload, models.PermComment}, nil
 		}
 		if s.workflowRepo != nil {
 			ok, err := s.workflowRepo.UserMayAccessDocumentForWorkflow(docID, userID, role)
@@ -135,7 +146,7 @@ func (s *CollaborationService) CanAccess(docID, userID uint, role string) (bool,
 				return false, nil, err
 			}
 			if ok {
-				return true, []string{models.PermRead, models.PermDownload}, nil
+				return true, []string{models.PermRead, models.PermDownload, models.PermComment}, nil
 			}
 		}
 	}
@@ -156,6 +167,17 @@ func (s *CollaborationService) requirePerm(perms []string, need string) bool {
 }
 
 func (s *CollaborationService) ShareDocument(docID, sharedByID uint, sharerRole string, targetEmail string, targetUserID uint, perms []string, message string) error {
+	return s.shareDocument(docID, sharedByID, sharerRole, targetEmail, targetUserID, perms, message, false)
+}
+
+// InviteToEdit invite quelqu'un à co-éditer : droits de lecture, commentaire et modification, et un
+// lien direct vers l'éditeur plein écran dans la notification.
+func (s *CollaborationService) InviteToEdit(docID, sharedByID uint, sharerRole string, targetEmail string, targetUserID uint, message string) error {
+	perms := []string{models.PermRead, models.PermDownload, models.PermComment, models.PermWrite}
+	return s.shareDocument(docID, sharedByID, sharerRole, targetEmail, targetUserID, perms, message, true)
+}
+
+func (s *CollaborationService) shareDocument(docID, sharedByID uint, sharerRole string, targetEmail string, targetUserID uint, perms []string, message string, invite bool) error {
 	targetEmail = strings.TrimSpace(targetEmail)
 	if targetUserID == 0 && targetEmail == "" {
 		return ErrShareNoTarget
@@ -203,6 +225,9 @@ func (s *CollaborationService) ShareDocument(docID, sharedByID uint, sharerRole 
 	if len(perms) == 0 || !s.requirePerm(perms, models.PermRead) {
 		return ErrShareForbidden
 	}
+	if invite && !s.requirePerm(perms, models.PermWrite) {
+		return ErrShareForbidden // le partageur n'a pas lui-même le droit de modifier
+	}
 	share := &models.DocumentShare{
 		DocumentID:   docID,
 		SharedWithID: target.ID,
@@ -214,7 +239,26 @@ func (s *CollaborationService) ShareDocument(docID, sharedByID uint, sharerRole 
 	if err := s.collab.UpsertShare(share); err != nil {
 		return err
 	}
-	_ = s.notifyUser(target.ID, "SHARE", "Document partagé", fmt.Sprintf("« %s » partagé avec vous", doc.Title), fmt.Sprintf("/documents/%d", docID))
+	notice := fmt.Sprintf("« %s » a été partagé avec vous", doc.Title)
+	if sharer, err := s.userRepo.GetByID(sharedByID); err == nil {
+		notice = fmt.Sprintf("%s a partagé « %s » avec vous", sharer.Email, doc.Title)
+	}
+	if note := strings.TrimSpace(message); note != "" {
+		notice += " — " + note
+	}
+	if invite {
+		who := "On"
+		if sharer, err := s.userRepo.GetByID(sharedByID); err == nil {
+			who = sharer.Email
+		}
+		notice = fmt.Sprintf("%s vous invite à co-éditer « %s »", who, doc.Title)
+		if note := strings.TrimSpace(message); note != "" {
+			notice += " — " + note
+		}
+		_ = s.notifyUser(target.ID, "SHARE", "Invitation à co-éditer", notice, fmt.Sprintf("/documents/%d/editer", docID))
+		return nil
+	}
+	_ = s.notifyUser(target.ID, "SHARE", "Document partagé", notice, fmt.Sprintf("/documents/%d", docID))
 	return nil
 }
 
@@ -385,6 +429,9 @@ func (s *CollaborationService) DeleteComment(docID, commentID, userID uint, role
 	if !models.RoleIsAdmin(role) && c.AuthorID != userID {
 		return errors.New("forbidden")
 	}
+	if c.Kind != "" {
+		return errors.New("une décision de validation ne peut pas être supprimée de la discussion")
+	}
 	// Supprimer aussi les réponses du fil si on efface la racine.
 	if c.ParentID == nil {
 		_ = s.collab.DeleteCommentReplies(c.ID)
@@ -418,9 +465,8 @@ func (s *CollaborationService) UploadVersion(ctx context.Context, docID, userID 
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, err
+	if IsUploadExtensionBlocked(file.Filename) {
+		return nil, errors.New("type de fichier interdit pour securite")
 	}
 	ct := file.Header.Get("Content-Type")
 	if ct == "" {
@@ -429,7 +475,8 @@ func (s *CollaborationService) UploadVersion(ctx context.Context, docID, userID 
 	if comment == "" {
 		comment = "Nouvelle version (upload)"
 	}
-	return s.publishDocumentBytes(ctx, doc, docID, userID, data, file.Filename, ct, comment)
+	// Lecture en flux : la taille d'une version n'est pas limitée par la mémoire.
+	return s.publishDocumentContent(ctx, doc, docID, userID, f, file.Size, file.Filename, ct, comment)
 }
 
 func (s *CollaborationService) OpenVersionContent(
@@ -546,7 +593,13 @@ func (s *CollaborationService) PollNotificationsSince(userID, sinceID uint) ([]m
 	return rows, unread, err
 }
 
+// SetNotifier fait passer les notifications par le service commun (application et e-mail).
+func (s *CollaborationService) SetNotifier(n *NotificationService) { s.notifier = n }
+
 func (s *CollaborationService) notifyUser(userID uint, typ, title, message, link string) error {
+	if s.notifier != nil {
+		return s.notifier.Send(userID, typ, title, message, link)
+	}
 	n := &models.Notification{
 		UserID:  userID,
 		Type:    typ,
@@ -561,4 +614,23 @@ func (s *CollaborationService) notifyUser(userID uint, typ, title, message, link
 		s.realtime.Publish(userID, *n)
 	}
 	return nil
+}
+
+// DiscussionContext indique si l'utilisateur peut écrire dans la discussion et avec combien d'autres
+// personnes le document est partagé (hors propriétaire).
+func (s *CollaborationService) DiscussionContext(docID, userID uint, role string) (canComment bool, sharedWith int) {
+	if ok, perms, _ := s.CanAccess(docID, userID, role); ok {
+		canComment = s.requirePerm(perms, models.PermComment)
+	}
+	shares, err := s.collab.ListSharesForDocument(docID)
+	if err != nil {
+		return canComment, 0
+	}
+	seen := map[uint]bool{}
+	for _, sh := range shares {
+		if sh.SharedWithID != 0 {
+			seen[sh.SharedWithID] = true
+		}
+	}
+	return canComment, len(seen)
 }

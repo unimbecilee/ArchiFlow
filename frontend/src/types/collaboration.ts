@@ -24,6 +24,8 @@ export interface DocumentComment {
   content: string;
   author_id: number;
   parent_id?: number | null;
+  /** Décision de validation copiée dans la discussion. */
+  kind?: "approve" | "reject" | "return" | "";
   created_at: string;
   author?: {
     id: number;

@@ -7,6 +7,7 @@ import {
   type CrudBulkAction,
   type CrudRowAction,
 } from "@/components/crud";
+import { DocumentActionsMenu } from "@/components/documents/document-actions-menu";
 import { EmptyState } from "@/components/layout/empty-state";
 import type { Document } from "@/types/documents";
 
@@ -14,7 +15,9 @@ type DocumentCrudViewProps = {
   documents: Document[];
   emptyMessage?: string;
   emptyDescription?: string;
-  rowActions: CrudRowAction<Document>[];
+  rowActions?: CrudRowAction<Document>[];
+  /** Active le menu complet « trois points » ; appelé après chaque action. */
+  onChanged?: () => void;
   bulkActions?: CrudBulkAction<Document>[];
   storageKey?: string;
   defaultViewMode?: "list" | "grid";
@@ -26,6 +29,7 @@ export function DocumentCrudView({
   emptyMessage = "Aucun document",
   emptyDescription = "Les fichiers apparaitront ici des qu'ils seront disponibles.",
   rowActions,
+  onChanged,
   bulkActions,
   storageKey = "archiflow-documents-view",
   defaultViewMode = "list",
@@ -49,6 +53,19 @@ export function DocumentCrudView({
       defaultViewMode={defaultViewMode}
       bulkActions={bulkActions}
       rowActions={rowActions}
+      renderRowActions={
+        onChanged
+          ? (doc) => (
+              <DocumentActionsMenu
+                doc={doc}
+                onChanged={onChanged}
+                onPreview={
+                  onQuickPreview ? () => onQuickPreview(doc) : undefined
+                }
+              />
+            )
+          : undefined
+      }
       onRowClick={onQuickPreview}
       columns={[
         {

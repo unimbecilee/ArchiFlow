@@ -10,10 +10,16 @@ export type OfficeEditorConfigResponse = {
 
 export async function getOfficeEditorConfig(
   documentId: number,
+  options?: { viewOnly?: boolean; version?: number },
 ): Promise<OfficeEditorConfigResponse> {
   const res = await api.get<{
     success: boolean;
     data: OfficeEditorConfigResponse;
-  }>(`/api/documents/${documentId}/office/config`);
+  }>(`/api/documents/${documentId}/office/config`, {
+    params:
+      options?.viewOnly || options?.version
+        ? { mode: "view", ...(options.version ? { version: options.version } : {}) }
+        : undefined,
+  });
   return res.data.data;
 }

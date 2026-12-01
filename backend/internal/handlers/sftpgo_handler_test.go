@@ -1,17 +1,16 @@
 package handlers
 
-import (
-	"testing"
-)
+import "testing"
 
-func TestBlockedExtension(t *testing.T) {
-	if !blockedExtension("evil.html") {
-		t.Fatal("html should be blocked")
+func TestBlockedExtensionFollowsConfiguration(t *testing.T) {
+	t.Setenv("UPLOAD_BLOCKED_EXTENSIONS", "")
+	for _, name := range []string{"page.html", "badge.svg", "run.exe", "report.pdf"} {
+		if blockedExtension(name) {
+			t.Fatalf("%s: tout type doit être accepté par défaut", name)
+		}
 	}
-	if !blockedExtension("X.SVG") {
-		t.Fatal("svg should be blocked")
-	}
-	if blockedExtension("report.pdf") {
-		t.Fatal("pdf should be allowed")
+	t.Setenv("UPLOAD_BLOCKED_EXTENSIONS", ".exe")
+	if !blockedExtension("/inbox/RUN.EXE") || blockedExtension("report.pdf") {
+		t.Fatal("liste configurable non appliquée")
 	}
 }

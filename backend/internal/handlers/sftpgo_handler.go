@@ -97,14 +97,7 @@ func (h *SftpGoHandler) Hooks(c echo.Context) error {
 }
 
 func blockedExtension(name string) bool {
-	lower := strings.ToLower(name)
-	blocked := []string{".html", ".htm", ".svg", ".exe", ".bat", ".cmd", ".js", ".php"}
-	for _, ext := range blocked {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
-	}
-	return false
+	return services.IsUploadExtensionBlocked(name)
 }
 
 func sftpMaxUploadBytes() int64 {

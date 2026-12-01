@@ -14,7 +14,6 @@ GED et workflows d'approbation pour l'entreprise — backend **Go**, frontend **
 | **Temps réel**    | WebSocket `GET /api/ws` (défaut) ou SSE legacy ; broker Redis multi-instances                                 |
 | **Sessions**      | Refresh opaque HttpOnly, rotation, révocation, idle timeout, plafond appareils                                |
 | **Admin**         | Utilisateurs, workflows, rôles (`admin`, `manager`, `validator`, `archivist`, `user`)                         |
-| **ArchiFlow +**   | Intégration Pydio Cells (profil Docker `cells`) — collaboration avancée, SSO                                  |
 | **Bureautique**   | Collabora (prioritaire) et/ou OnlyOffice (profil Docker `office`) — édition Word/Excel/PPT                    |
 | **MFT**           | SFTPGo (profil Docker `sftp`) — dépôt SFTP/FTPS → ingestion GED                                               |
 
@@ -30,7 +29,6 @@ flowchart LR
   PG[(PostgreSQL)]
   MinIO[(MinIO)]
   Redis[(Redis)]
-  Cells["Pydio Cells :4001"]
 
   Browser --> Next
   Next --> API
@@ -38,7 +36,6 @@ flowchart LR
   API --> PG
   API --> MinIO
   API --> Redis
-  API -.->|optionnel| Cells
 ```
 
 Le navigateur passe par le frontend (`/api/*` → backend). Les notifications utilisent `ws://host/api/ws` (ou WS direct via `NEXT_PUBLIC_API_URL` si le proxy Next ne fait pas l'upgrade).
@@ -62,7 +59,7 @@ docker compose up --build -d
 
 Attendre que `postgres`, `minio`, `redis` et `backend` (healthcheck `/readyz`) soient healthy, puis ouvrir **http://localhost:3000**.
 
-Le worker (antivirus ClamAV + OCR) démarre avec le stack ; `PYDIO_INTEGRATION_ENABLED=true` active le menu ArchiFlow+ / Cells.
+Le worker (antivirus ClamAV + OCR) démarre avec le stack.
 
 ### URLs
 
@@ -89,9 +86,6 @@ Au premier login, le changement de mot de passe est forcé (`MustChangePassword`
 ### Profils Docker optionnels
 
 ```bash
-# Collaboration avancée (Pydio Cells + MySQL)
-docker compose --profile cells up -d
-
 # Édition bureautique (OnlyOffice et/ou Collabora — voir COLLABORA_* / ONLYOFFICE_* dans .env)
 docker compose --profile office up -d
 
@@ -101,8 +95,6 @@ docker compose --profile sftp up -d
 # Auth : email/password ArchiFlow via external auth hook
 # Activer : SFTPGO_INTEGRATION_ENABLED=true dans .env
 ```
-
-Cells : http://localhost:4001 — configurer `pydio_cells/.env` (voir commentaires en bas de `.env.example`).
 
 ### Commandes utiles
 
@@ -161,7 +153,6 @@ Fichier unique **`.env`** à la racine (modèle : [`.env.example`](.env.example)
 | `NEXT_PUBLIC_REALTIME_MODE`         | `ws` (défaut) ou `sse`                                |
 | `NEXT_PUBLIC_API_URL`               | WS direct navigateur + build frontend Docker          |
 | `SMTP_*`                            | Emails (Brevo, etc.) — optionnel                      |
-| `PYDIO_*`                           | Intégration Cells — voir `.env.example`               |
 
 Après modification de `NEXT_PUBLIC_*`, **rebuild** le frontend Docker :
 
@@ -229,7 +220,6 @@ archiflow_v3/
 │       ├── components/      # UI (CRUD, workflows, dashboard)
 │       ├── hooks/           # WS / SSE realtime
 │       └── services/        # Client API
-├── pydio_cells/             # Build Cells (profil cells)
 ├── scripts/                 # test-realtime-ws.mjs, smoke_e2e.sh
 ├── docker-compose.yml
 └── .env.example
@@ -269,7 +259,6 @@ Avant `ENVIRONMENT=production` :
 | Variable                                                | Exigence                                                             |
 | ------------------------------------------------------- | -------------------------------------------------------------------- |
 | `JWT_SECRET` / `JWT_REFRESH_SECRET`                     | ≥ 32 car., pas valeur `.env.example`                                 |
-| `PYDIO_API_TOKEN`                                       | Token fort unique                                                    |
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`                 | Pas `minioadmin` / `minioadmin123`                                   |
 | `MINIO_SFTP_ACCESS_KEY` / `MINIO_SFTP_SECRET_KEY`       | Obligatoire si `SFTPGO_INTEGRATION_ENABLED=true` (clés scoped inbox) |
 | `SFTPGO_WEBHOOK_SECRET` / `SFTPGO_USER_PASSWORD_SECRET` | Forts, uniques ; jamais `change-me…`                                 |
@@ -278,7 +267,6 @@ Avant `ENVIRONMENT=production` :
 | `COOKIE_SECURE`                                         | `true` ou non défini (auto prod)                                     |
 | `AUTH_ALLOW_PUBLIC_REGISTER`                            | `false` (défaut prod)                                                |
 | `DATABASE_URL`                                          | `sslmode=require` ou `verify-full`                                   |
-| `PYDIO_DEV_INSECURE`                                    | **Non défini** (jamais en prod)                                      |
 | `NEXT_PUBLIC_REALTIME_MODE`                             | `ws` (pas `sse` en prod)                                             |
 | `PRESIGNED_URL_TTL_MINUTES`                             | `15` recommandé                                                      |
 | Ports data-plane                                        | Compose lie Postgres/MinIO/Redis/API/… sur `127.0.0.1`               |
@@ -288,10 +276,6 @@ Script : `./scripts/check-prod-env.sh` (exécute les règles Go `ValidateSecurit
 **WebSocket** : le client obtient un ticket court via `POST /api/ws/ticket` (auth JWT), puis `GET /api/ws?ticket=…`. Le JWT long n’apparaît plus dans l’URL.
 
 **CSP** : middleware Next génère un nonce par requête (`script-src` + `'strict-dynamic'`, sans `unsafe-inline` en prod). `unsafe-eval` uniquement en `next dev` (HMR). Les attributs `style={…}` React restent autorisés via `style-src-attr`.
-
-**Pydio dev** : bypass auth API uniquement si `PYDIO_DEV_INSECURE=1` **et** `ENVIRONMENT≠production`. Remplacer l’ancien `PYDIO_SKIP_SIGNATURE_CHECK`.
-
-**`pydio_cells/`** : dépôt vendored (~1 Go) pour le profil Docker `cells` ; en prod préférer l’image Cells officielle.
 
 ---
 

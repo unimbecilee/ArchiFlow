@@ -27,6 +27,9 @@ interface AuthState {
   clearError: () => void;
 }
 
+/** Preuve du mot de passe, exigée avec le code à usage unique (en mémoire seulement). */
+let mfaChallenge = "";
+
 export const useAuthStore = create<AuthState>()((set) => ({
   user: null,
   isAuthenticated: false,
@@ -40,11 +43,13 @@ export const useAuthStore = create<AuthState>()((set) => ({
       const response = await axios.post("/api/auth/login", credentials);
       const data = response.data.data as {
         mfa_required?: boolean;
+        mfa_token?: string;
         user?: User;
         token?: { access_token: string };
       };
 
       if (data.mfa_required) {
+        mfaChallenge = data.mfa_token ?? "";
         set({ isLoading: false });
         return { mfaRequired: true };
       }
@@ -85,7 +90,9 @@ export const useAuthStore = create<AuthState>()((set) => ({
       const response = await axios.post("/api/auth/verify-mfa", {
         email,
         code,
+        mfa_token: mfaChallenge,
       });
+      mfaChallenge = "";
       const { user, token } = response.data.data;
       setAccessToken(token.access_token);
       api.setToken(token.access_token);

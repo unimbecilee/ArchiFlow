@@ -8,8 +8,6 @@ type User struct {
 	ID                uint       `gorm:"primarykey" json:"id"`
 	Email             string     `gorm:"uniqueIndex;not null" json:"email"`
 	PasswordHash      string     `gorm:"not null" json:"-"`
-	PydioUserID       string     `gorm:"size:64" json:"-"`
-	PydioPasswordEnc  string     `gorm:"type:text" json:"-"`
 	FirstName         string     `json:"first_name"`
 	LastName          string     `json:"last_name"`
 	Role              string     `gorm:"default:user" json:"role"`

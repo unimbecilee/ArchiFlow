@@ -35,8 +35,13 @@ func MaxUploadBytesConfigured() int64 {
 	return MAX_CONTENT_LENGTH
 }
 
-// Extensions dangereuses (executables, scripts actifs) — tout le reste est autorise.
-var blockedUploadExt = map[string]struct{}{
+// Tous les types de fichiers sont acceptés pour les utilisateurs authentifiés.
+// La protection repose sur l'antivirus et sur le mode de restitution : un contenu actif
+// (HTML, SVG, script) n'est jamais exécuté par le navigateur (voir utils.SafeInlineContentType).
+// Un administrateur peut interdire des extensions via UPLOAD_BLOCKED_EXTENSIONS=".exe,.bat".
+
+// dangerousDepositExt : refusées sur les dépôts anonymes (liens publics).
+var dangerousDepositExt = map[string]struct{}{
 	".exe": {}, ".bat": {}, ".cmd": {}, ".com": {},
 	".msi": {}, ".dll": {}, ".scr": {},
 	".vbs": {}, ".jar": {},
@@ -44,39 +49,37 @@ var blockedUploadExt = map[string]struct{}{
 	".php": {}, ".phtml": {}, ".asp": {}, ".aspx": {},
 }
 
-var blockedUploadMime = map[string]struct{}{
-	"text/html":               {},
-	"image/svg+xml":           {},
-	"application/javascript":  {},
-	"text/javascript":         {},
-	"application/x-php":     {},
-	"application/x-httpd-php": {},
-}
-
-var blockedUploadMimePrefix = []string{
-	"application/x-msdownload",
-	"application/x-executable",
-	"application/x-sh",
-	"application/x-csh",
-}
-
-func uploadMimeAllowed(m string) bool {
-	m = strings.ToLower(strings.TrimSpace(m))
-	if m == "" || m == "application/octet-stream" {
-		return true
-	}
-	if _, blocked := blockedUploadMime[m]; blocked {
+// IsUploadExtensionBlocked applique la liste d'interdiction configurable (vide par défaut).
+func IsUploadExtensionBlocked(fileName string) bool {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	if ext == "" {
 		return false
 	}
-	for _, p := range blockedUploadMimePrefix {
-		if strings.HasPrefix(m, p) {
-			return false
+	for _, raw := range strings.Split(os.Getenv("UPLOAD_BLOCKED_EXTENSIONS"), ",") {
+		item := strings.ToLower(strings.TrimSpace(raw))
+		if item == "" {
+			continue
+		}
+		if !strings.HasPrefix(item, ".") {
+			item = "." + item
+		}
+		if item == ext {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-// ValidateMultipartFile checks extension, size (MAX_CONTENT_LENGTH), and MIME for multipart uploads.
+// ValidateAnonymousDeposit restreint les fichiers déposés sans authentification.
+func ValidateAnonymousDeposit(fileName string) error {
+	_, dangerous := dangerousDepositExt[strings.ToLower(filepath.Ext(fileName))]
+	if dangerous || IsUploadExtensionBlocked(fileName) {
+		return fmt.Errorf("type de fichier interdit pour securite")
+	}
+	return nil
+}
+
+// ValidateMultipartFile checks size (MAX_CONTENT_LENGTH) and detects the MIME type of multipart uploads.
 func ValidateMultipartFile(fh *multipart.FileHeader) (contentType string, raw []byte, err error) {
 	if fh == nil {
 		return "", nil, fmt.Errorf("file is required")
@@ -93,8 +96,7 @@ func ValidateMultipartFile(fh *multipart.FileHeader) (contentType string, raw []
 	} else {
 		limit = MAX_CONTENT_LENGTH
 	}
-	ext := strings.ToLower(filepath.Ext(fh.Filename))
-	if _, blocked := blockedUploadExt[ext]; blocked {
+	if IsUploadExtensionBlocked(fh.Filename) {
 		return "", nil, fmt.Errorf("type de fichier interdit pour securite")
 	}
 
@@ -108,9 +110,6 @@ func ValidateMultipartFile(fh *multipart.FileHeader) (contentType string, raw []
 	if err != nil {
 		return "", nil, err
 	}
-	if len(raw) == 0 {
-		return "", nil, fmt.Errorf("fichier vide")
-	}
 	if int64(len(raw)) > MAX_CONTENT_LENGTH || int64(len(raw)) > limit {
 		return "", nil, fmt.Errorf("file exceeds MAX_CONTENT_LENGTH=%d", MAX_CONTENT_LENGTH)
 	}
@@ -120,22 +119,18 @@ func ValidateMultipartFile(fh *multipart.FileHeader) (contentType string, raw []
 	if contentType == "" || contentType == "application/octet-stream" {
 		contentType = detectedType
 	}
-	if contentType == "" {
+	if contentType == "" || len(contentType) > 255 {
 		contentType = "application/octet-stream"
-	}
-	if !uploadMimeAllowed(contentType) {
-		return "", nil, fmt.Errorf("type de fichier non autorise: %s", contentType)
 	}
 	return contentType, raw, nil
 }
 
-// ValidateResumableUploadMeta checks filename extension and declared MIME without reading file bytes.
+// ValidateResumableUploadMeta checks name and size without reading file bytes.
 func ValidateResumableUploadMeta(fileName, contentType string, fileSize int64) error {
 	if strings.TrimSpace(fileName) == "" {
 		return fmt.Errorf("file name is required")
 	}
-	ext := strings.ToLower(filepath.Ext(fileName))
-	if _, blocked := blockedUploadExt[ext]; blocked {
+	if IsUploadExtensionBlocked(fileName) {
 		return fmt.Errorf("type de fichier interdit pour securite")
 	}
 	if fileSize <= 0 {
@@ -144,13 +139,6 @@ func ValidateResumableUploadMeta(fileName, contentType string, fileSize int64) e
 	max := config.MaxResumableUploadBytes()
 	if fileSize > max {
 		return fmt.Errorf("fichier trop volumineux (max %d Go)", max/(1<<30))
-	}
-	ct := strings.TrimSpace(contentType)
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-	if !uploadMimeAllowed(ct) {
-		return fmt.Errorf("type de fichier non autorise: %s", ct)
 	}
 	return nil
 }

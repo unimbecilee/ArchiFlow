@@ -10,7 +10,6 @@ import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { DocumentList } from "@/components/documents/document-list";
 import { DocumentQuickPreview } from "@/components/documents/document-quick-preview";
-import { useDocumentOpenAction } from "@/lib/document-crud-actions";
 import { PageFrame } from "@/components/layout/page-frame";
 import { PageHeader } from "@/components/layout/page-header";
 import { PagePanel } from "@/components/layout/page-panel";
@@ -25,9 +24,8 @@ export default function RecherchePage() {
   const [classification, setClassification] = useState("");
   const [category, setCategory] = useState("");
   const [previewDoc, setPreviewDoc] = useState<Document | null>(null);
-  const openAction = useDocumentOpenAction();
 
-  const { data, isFetching, isError, error, isFetched } = useQuery({
+  const { data, isFetching, isError, error, isFetched, refetch } = useQuery({
     queryKey: ["search", submitted, classification, category],
     queryFn: () =>
       searchDocumentsDetailed(submitted, {
@@ -140,13 +138,13 @@ export default function RecherchePage() {
           <p className="text-sm text-muted-foreground">
             Lancez une recherche pour afficher les documents correspondants.
           </p>
-        ) : isFetching ? (
+        ) : isFetching && !data ? (
           <ListSkeleton />
         ) : (
           <DocumentList
             documents={docs}
             emptyMessage="Aucun document trouvé"
-            rowActions={[openAction]}
+            onChanged={() => void refetch()}
             storageKey="archiflow-search-view"
             onQuickPreview={setPreviewDoc}
           />

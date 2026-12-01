@@ -18,6 +18,10 @@ import { PagePanel } from "@/components/layout/page-panel";
 import { ListSkeleton } from "@/components/layout/list-skeleton";
 import { ErrorBanner } from "@/components/layout/error-banner";
 import { WorkflowApprovalTimeline } from "@/components/workflows/workflow-approval-timeline";
+import { WorkflowDiagram } from "@/components/workflows/workflow-diagram";
+import { WorkflowEventsTimeline } from "@/components/workflows/workflow-events-timeline";
+import { stepsFromProgress } from "@/lib/workflow-diagram-data";
+import { INSTANCE_STATUS_LABELS } from "@/lib/workflow-labels";
 import { getWorkflowInstance } from "@/services/workflows.service";
 import type {
   WorkflowInstanceDetail,
@@ -26,15 +30,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 function statusLabel(statut: string) {
-  const map: Record<string, string> = {
-    EN_COURS: "En cours",
-    APPROUVE: "Approuve",
-    REJETE: "Rejete",
-    ANNULE: "Annule",
-    EN_ATTENTE: "En attente",
-    NON_PARCOURUE: "Non parcourue",
-  };
-  return map[statut] || statut;
+  return INSTANCE_STATUS_LABELS[statut] || statut;
 }
 
 function stepIcon(statut: string) {
@@ -59,43 +55,6 @@ function stepIcon(statut: string) {
   }
   return (
     <Clock className="h-4 w-4 text-muted-foreground" weight="regular" aria-hidden />
-  );
-}
-
-function StepsProgress({ steps }: { steps: WorkflowStepProgress[] }) {
-  if (steps.length === 0) return null;
-  return (
-    <ol className="space-y-2">
-      {steps.map((s) => (
-        <li
-          key={s.id}
-          className={cn(
-            "flex items-center gap-3 rounded-xl border border-border px-3 py-2.5 text-sm",
-            s.statut === "EN_COURS" && "border-warning/40 bg-warning-soft/40",
-            s.statut === "APPROUVE" && "bg-muted/50",
-            s.statut === "REJETE" && "border-destructive/30 bg-destructive-soft/40",
-          )}
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-card ring-1 ring-border">
-            {stepIcon(s.statut)}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-foreground">
-              {s.ordre}. {s.nom}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {statusLabel(s.statut)}
-              {typeof s.decisions === "number" && s.decisions > 0
-                ? ` · ${s.decisions} decision(s)`
-                : ""}
-              {s.date
-                ? ` · ${new Date(s.date).toLocaleString("fr-FR")}`
-                : ""}
-            </p>
-          </div>
-        </li>
-      ))}
-    </ol>
   );
 }
 
@@ -257,10 +216,25 @@ export default function WorkflowInstanceDetailPage() {
       {steps.length > 0 && (
         <PagePanel
           title="Circuit"
-          subtitle={`${steps.length} etape(s) du workflow`}
+          subtitle={`${steps.length} étape(s) · ${
+            instance.separation_des_taches
+              ? "séparation des tâches activée"
+              : "séparation des tâches désactivée"
+          }`}
         >
-          <StepsProgress steps={steps} />
+          <WorkflowDiagram
+            steps={stepsFromProgress(steps)}
+            onApproved={instance.on_approved}
+            instanceStatus={statut}
+          />
         </PagePanel>
+      )}
+
+      {statut === "A_CORRIGER" && (
+        <p className="rounded-2xl border border-warning/30 bg-warning-soft/80 px-4 py-3 text-sm text-warning-soft-foreground">
+          Un approbateur a demandé une correction. Le demandeur doit importer une nouvelle version puis
+          reprendre la validation depuis la fiche du document.
+        </p>
       )}
 
       <PagePanel
@@ -277,6 +251,15 @@ export default function WorkflowInstanceDetailPage() {
           <WorkflowApprovalTimeline approvals={approvals} />
         )}
       </PagePanel>
+
+      {(instance.evenements?.length ?? 0) > 0 && (
+        <PagePanel
+          title="Chronologie"
+          subtitle="Étapes enchaînées, rappels, escalades et actions automatiques"
+        >
+          <WorkflowEventsTimeline events={instance.evenements ?? []} />
+        </PagePanel>
+      )}
     </PageFrame>
   );
 }

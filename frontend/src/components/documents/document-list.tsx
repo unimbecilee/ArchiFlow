@@ -8,7 +8,8 @@ type DocumentListProps = {
   documents: Document[];
   emptyMessage?: string;
   emptyDescription?: string;
-  rowActions: CrudRowAction<Document>[];
+  rowActions?: CrudRowAction<Document>[];
+  onChanged?: () => void;
   bulkActions?: CrudBulkAction<Document>[];
   storageKey?: string;
   defaultViewMode?: "list" | "grid";
@@ -20,6 +21,7 @@ export function DocumentList({
   emptyMessage,
   emptyDescription,
   rowActions,
+  onChanged,
   bulkActions,
   storageKey,
   defaultViewMode,
@@ -31,6 +33,7 @@ export function DocumentList({
       emptyMessage={emptyMessage}
       emptyDescription={emptyDescription}
       rowActions={rowActions}
+      onChanged={onChanged}
       bulkActions={bulkActions}
       storageKey={storageKey}
       defaultViewMode={defaultViewMode}

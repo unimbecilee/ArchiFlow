@@ -17,7 +17,8 @@ type Props = {
     | "file_name"
     | "previewable"
     | "office_editable"
-  >;
+  > &
+    Partial<Pick<Document, "taille">>;
   className?: string;
   maxHeightClass?: string;
   expanded?: boolean;
@@ -40,6 +41,10 @@ function isStorageMissingMessage(msg: string): boolean {
   );
 }
 
+/** L'apercu charge le fichier en memoire : au-dela, on propose le telechargement. */
+const MAX_PREVIEW_BYTES = 200 * 1024 * 1024;
+const MAX_TEXT_PREVIEW_CHARS = 500_000;
+
 export function DocumentPreviewPane({
   doc,
   className = "",
@@ -51,7 +56,29 @@ export function DocumentPreviewPane({
   const kind = resolvePreviewKind(doc.mime_type, doc.file_name);
   const isOffice = kind === "office";
 
+  const tooLarge = !isOffice && (doc.taille ?? 0) > MAX_PREVIEW_BYTES;
+
+  // Format sans apercu navigateur : inutile de charger le fichier.
+  const unsupported = kind === "unknown";
+
   useEffect(() => {
+    if (unsupported) {
+      setState({
+        status: "error",
+        message: "Apercu navigateur limite pour ce format. Telechargez le fichier.",
+      });
+      return;
+    }
+
+    if (tooLarge) {
+      setState({
+        status: "error",
+        message:
+          "Fichier trop volumineux pour l'apercu. Telechargez-le pour l'ouvrir.",
+      });
+      return;
+    }
+
     if (isOffice && officeSlot) {
       setState({ status: "ready", src: "", blobType: doc.mime_type || "" });
       return;
@@ -101,7 +128,15 @@ export function DocumentPreviewPane({
         ) {
           const text = await blob.text();
           if (ac.signal.aborted) return;
-          setState({ status: "ready", src: "", blobType, text });
+          setState({
+            status: "ready",
+            src: "",
+            blobType,
+            text:
+              text.length > MAX_TEXT_PREVIEW_CHARS
+                ? `${text.slice(0, MAX_TEXT_PREVIEW_CHARS)}\n\n… apercu tronque, telechargez le fichier pour le lire en entier.`
+                : text,
+          });
           return;
         }
 
@@ -130,7 +165,7 @@ export function DocumentPreviewPane({
         queueMicrotask(() => URL.revokeObjectURL(toRevoke));
       }
     };
-  }, [doc.id, doc.mime_type, doc.file_name, isOffice, officeSlot]);
+  }, [doc.id, doc.mime_type, doc.file_name, isOffice, officeSlot, tooLarge, unsupported]);
 
   if (isOffice && officeSlot) {
     return <div className={className}>{officeSlot}</div>;
@@ -234,6 +269,7 @@ export function DocumentPreviewPane({
       <iframe
         src={state.src}
         title={doc.titre}
+        sandbox=""
         className={`block w-full rounded-xl border border-border bg-card ${shell} min-h-[280px] ${className}`}
       />
     );

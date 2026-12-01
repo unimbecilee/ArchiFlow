@@ -40,7 +40,7 @@ export function FolderEditDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3">
+        <div className="space-y-3 px-6 pb-5">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="editFolderName">Nom</Label>
             <Input

@@ -1,6 +1,8 @@
 package services
 
 import (
+	"archiflow/backend/internal/config"
+	"archiflow/backend/internal/jobqueue"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -24,14 +26,29 @@ import (
 )
 
 type ShareService struct {
+	notifier    *NotificationService
 	repo        *repository.ShareRepository
 	minioClient *minio.Client
 	bucket      string
+	editGuard   func(ctx context.Context, docID, userID uint) error
+}
+
+// SetEditGuard branche le verrou d'édition collaborative (visiteur externe : userID = 0).
+func (s *ShareService) SetEditGuard(fn func(ctx context.Context, docID, userID uint) error) { s.editGuard = fn }
+
+func (s *ShareService) checkEdit(ctx context.Context, docID, userID uint) error {
+	if s.editGuard == nil {
+		return nil
+	}
+	return s.editGuard(ctx, docID, userID)
 }
 
 func NewShareService(repo *repository.ShareRepository, minioClient *minio.Client, bucket string) *ShareService {
 	return &ShareService{repo: repo, minioClient: minioClient, bucket: bucket}
 }
+
+// SetNotifier prévient le demandeur lorsqu'un fichier est déposé.
+func (s *ShareService) SetNotifier(n *NotificationService) { s.notifier = n }
 
 func (s *ShareService) CreateShare(ctx context.Context, ownerID, documentID uint, req CreateShareRequest) (*models.ExternalShare, error) {
 	doc, err := s.repo.GetDocumentByID(ctx, documentID)
@@ -39,7 +56,19 @@ func (s *ShareService) CreateShare(ctx context.Context, ownerID, documentID uint
 		return nil, errors.New("document not found")
 	}
 	if doc.OwnerID != ownerID {
-		return nil, errors.New("forbidden")
+		return nil, errors.New("seul le propriétaire peut créer un lien externe")
+	}
+	if err := s.checkEdit(ctx, documentID, ownerID); err != nil {
+		return nil, err
+	}
+	if !externallyShareable(doc) {
+		return nil, errors.New("un document confidentiel, supprimé ou infecté ne peut pas être partagé par lien public")
+	}
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		return nil, errors.New("la date d'expiration doit être dans le futur")
+	}
+	if req.MaxDownloads < 0 {
+		return nil, errors.New("nombre de téléchargements invalide")
 	}
 	token, err := generateToken(32)
 	if err != nil {
@@ -53,11 +82,10 @@ func (s *ShareService) CreateShare(ctx context.Context, ownerID, documentID uint
 		}
 		passwordHash = string(hash)
 	}
-	perms := req.Permissions
-	if len(perms) == 0 {
-		perms = []string{"download", "preview"}
+	perms, err := validateSharePermissions(req.Permissions)
+	if err != nil {
+		return nil, err
 	}
-	permsJSON, _ := json.Marshal(perms)
 	watermarkText := req.WatermarkText
 	if watermarkText == "" {
 		watermarkText = "{{email}} - {{timestamp}}"
@@ -69,7 +97,7 @@ func (s *ShareService) CreateShare(ctx context.Context, ownerID, documentID uint
 		PasswordHash:     passwordHash,
 		ExpiresAt:        req.ExpiresAt,
 		MaxDownloads:     req.MaxDownloads,
-		Permissions:      string(permsJSON),
+		Permissions:      marshalPermissions(perms),
 		WatermarkEnabled: req.WatermarkEnabled,
 		WatermarkText:    watermarkText,
 		IsActive:         true,
@@ -115,8 +143,26 @@ func (s *ShareService) AccessShare(ctx context.Context, token, password, ip, use
 		s.logAccess(ctx, share.ID, ip, userAgent, "access", false, "max downloads reached")
 		return nil, errors.New("max downloads reached")
 	}
+	// Un lien ne survit pas à la suppression du document ni à sa mise en quarantaine.
+	if doc, err := s.repo.GetDocumentByID(ctx, share.DocumentID); err != nil || doc.IsDeleted ||
+		doc.ScanStatus == models.ScanStatusInfected {
+		s.logAccess(ctx, share.ID, ip, userAgent, "access", false, "document unavailable")
+		return nil, errors.New("document indisponible")
+	}
 	s.logAccess(ctx, share.ID, ip, userAgent, "access", true, "")
 	return share, nil
+}
+
+// HasPermission indique si le lien accorde l'une des permissions demandées.
+func (s *ShareService) HasPermission(share *models.ExternalShare, wanted ...string) bool {
+	perms := []string{}
+	_ = json.Unmarshal([]byte(share.Permissions), &perms)
+	for _, w := range wanted {
+		if contains(perms, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ShareService) DownloadFile(ctx context.Context, share *models.ExternalShare) (io.ReadCloser, string, string, error) {
@@ -124,15 +170,22 @@ func (s *ShareService) DownloadFile(ctx context.Context, share *models.ExternalS
 	if err != nil {
 		return nil, "", "", err
 	}
+	if err := s.checkEdit(ctx, doc.ID, 0); err != nil {
+		return nil, "", "", err
+	}
 	if s.minioClient == nil {
 		return nil, "", "", errors.New("storage unavailable")
 	}
-	obj, err := s.minioClient.GetObject(ctx, s.bucket, doc.MinioObjectName, minio.GetObjectOptions{})
+	obj, err := s.minioClient.GetObject(ctx, s.documentBucket(doc), doc.MinioObjectName, minio.GetObjectOptions{})
 	if err != nil {
 		return nil, "", "", err
 	}
-	share.DownloadCount++
-	_ = s.repo.UpdateExternalShare(ctx, share)
+	// Décompte atomique : la limite tient même avec des téléchargements simultanés.
+	counted, err := s.repo.CountDownload(ctx, share.ID)
+	if err != nil || !counted {
+		obj.Close()
+		return nil, "", "", errors.New("le nombre maximal de téléchargements est atteint")
+	}
 	s.logAccess(ctx, share.ID, "", "", "download", true, "")
 	perms := []string{}
 	_ = json.Unmarshal([]byte(share.Permissions), &perms)
@@ -150,10 +203,13 @@ func (s *ShareService) PreviewFile(ctx context.Context, share *models.ExternalSh
 	if err != nil {
 		return nil, "", err
 	}
+	if err := s.checkEdit(ctx, doc.ID, 0); err != nil {
+		return nil, "", err
+	}
 	if s.minioClient == nil {
 		return nil, "", errors.New("storage unavailable")
 	}
-	obj, err := s.minioClient.GetObject(ctx, s.bucket, doc.MinioObjectName, minio.GetObjectOptions{})
+	obj, err := s.minioClient.GetObject(ctx, s.documentBucket(doc), doc.MinioObjectName, minio.GetObjectOptions{})
 	if err != nil {
 		return nil, "", err
 	}
@@ -212,6 +268,21 @@ func (s *ShareService) RevokeShare(ctx context.Context, shareID, ownerID uint, a
 }
 
 func (s *ShareService) CreateFileRequest(ctx context.Context, ownerID uint, req CreateFileRequestRequest) (*models.FileRequest, error) {
+	if strings.TrimSpace(req.Title) == "" {
+		return nil, errors.New("le titre est obligatoire")
+	}
+	if req.FolderID != nil {
+		owned, err := s.repo.FolderOwnedBy(ctx, *req.FolderID, ownerID)
+		if err != nil || !owned {
+			return nil, errors.New("dossier inaccessible : choisissez un dossier qui vous appartient")
+		}
+	}
+	if req.MaxFileSizeMB > MaxDepositFileMB {
+		return nil, fmt.Errorf("taille maximale par fichier : %d Mo", MaxDepositFileMB)
+	}
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		return nil, errors.New("la date d'expiration doit être dans le futur")
+	}
 	token, err := generateToken(32)
 	if err != nil {
 		return nil, err
@@ -272,47 +343,43 @@ func (s *ShareService) UploadToFileRequest(ctx context.Context, token string, fi
 	if file.Size > int64(fr.MaxFileSizeMB)*1024*1024 {
 		return nil, errors.New("file too large")
 	}
-	allowed := []string{}
-	_ = json.Unmarshal([]byte(fr.AllowedTypes), &allowed)
-	if len(allowed) > 0 && !contains(allowed, file.MimeType) {
+	if err := checkRequestPassword(fr, file.Password); err != nil {
+		return nil, err
+	}
+	if !allowedDepositType(fr, file.MimeType) {
 		return nil, errors.New("file type not allowed")
+	}
+	if err := ValidateAnonymousDeposit(file.FileName); err != nil {
+		return nil, err
 	}
 	if s.minioClient == nil {
 		return nil, errors.New("storage unavailable")
 	}
-	objectName := fmt.Sprintf("file-requests/%d/%s", fr.ID, file.FileName)
-	_, err = s.minioClient.PutObject(ctx, s.bucket, objectName, file.Reader, file.Size, minio.PutObjectOptions{ContentType: file.MimeType})
+	// Nom unique : deux dépôts homonymes ne doivent pas s'écraser.
+	object := depositObject{
+		RequestID: fr.ID, FileName: file.FileName, MimeType: file.MimeType, Size: file.Size,
+		Key: fmt.Sprintf("file-requests/%d/%s", fr.ID, config.NewArchiveObjectName(file.FileName)),
+	}
+	if _, err = s.minioClient.PutObject(ctx, s.bucket, object.Key, file.Reader, file.Size, minio.PutObjectOptions{ContentType: file.MimeType}); err != nil {
+		return nil, err
+	}
+	upload, doc, err := s.recordDeposit(ctx, fr, object, file.UploadedBy)
 	if err != nil {
+		_ = config.RemoveObject(ctx, s.bucket, object.Key)
 		return nil, err
 	}
-	doc := &models.Document{
-		OwnerID:         fr.OwnerID,
-		FolderID:        fr.FolderID,
-		Title:           file.FileName,
-		FileName:        file.FileName,
-		MimeType:        file.MimeType,
-		Size:            file.Size,
-		MinioBucket:     s.bucket,
-		MinioObjectName: objectName,
-		Status:          models.DocumentStatusApproved,
-		Classification:  models.ClassificationInternal,
-	}
-	if err := s.repo.CreateDocumentRecord(ctx, doc); err != nil {
-		return nil, err
-	}
-	upload := &models.FileRequestUpload{
-		FileRequestID: fr.ID,
-		DocumentID:    &doc.ID,
-		FileName:      file.FileName,
-		Size:          file.Size,
-		MimeType:      file.MimeType,
-		UploadedBy:    file.UploadedBy,
-		UploadedAt:    time.Now(),
-	}
-	if err := s.repo.CreateFileRequestUpload(ctx, upload); err != nil {
-		return nil, err
+	if doc != nil {
+		s.afterDeposit(ctx, fr, doc)
 	}
 	return upload, nil
+}
+
+func enqueueDeposit(ctx context.Context, s *ShareService, doc *models.Document) {
+	if !jobqueue.HasClient() {
+		_ = s.repo.SetScanStatus(ctx, doc.ID, models.ScanStatusSkipped)
+		return
+	}
+	jobqueue.EnqueueAfterUpload(ctx, doc)
 }
 
 func (s *ShareService) logAccess(ctx context.Context, shareID uint, ip, ua, action string, success bool, errMsg string) {
@@ -364,4 +431,18 @@ type FileUpload struct {
 	MimeType   string
 	Reader     io.Reader
 	UploadedBy string
+	Password   string
+}
+
+func (s *ShareService) documentBucket(doc *models.Document) string {
+	if doc.MinioBucket != "" {
+		return doc.MinioBucket
+	}
+	return s.bucket
+}
+
+func allowedDepositType(fr *models.FileRequest, mimeType string) bool {
+	allowed := []string{}
+	_ = json.Unmarshal([]byte(fr.AllowedTypes), &allowed)
+	return len(allowed) == 0 || contains(allowed, mimeType)
 }

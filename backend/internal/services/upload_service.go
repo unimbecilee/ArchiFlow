@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,14 +21,18 @@ import (
 )
 
 type UploadService struct {
-	uploadRepo   *repository.UploadRepository
-	docRepo      *repository.DocumentRepository
-	folderRepo   *repository.FolderRepository
-	quota        *UploadQuotaService
-	realtime     *NotificationRealtime
-	bucket       string
-	sessionTTL   time.Duration
+	uploadRepo *repository.UploadRepository
+	docRepo    *repository.DocumentRepository
+	folderRepo *repository.FolderRepository
+	quota      *UploadQuotaService
+	realtime   *NotificationRealtime
+	bucket     string
+	sessionTTL time.Duration
+	versions   VersionPublisher
 }
+
+// SetVersionPublisher active l'envoi multipart de nouvelles versions.
+func (s *UploadService) SetVersionPublisher(p VersionPublisher) { s.versions = p }
 
 func NewUploadService(
 	uploadRepo *repository.UploadRepository,
@@ -51,50 +57,55 @@ func NewUploadService(
 }
 
 type InitUploadInput struct {
-	UserID      uint
-	IsAdmin     bool
-	FileName    string
-	FileSize    int64
-	ContentType string
-	FileSHA256  string
-	FolderID    *uint
-	Title       string
-	Description string
-	Category    string
+	UserID           uint
+	IsAdmin          bool
+	FileName         string
+	FileSize         int64
+	ContentType      string
+	FileSHA256       string
+	FolderID         *uint
+	Title            string
+	Description      string
+	Category         string
+	ResumeSessionID  string
+	Role             string
+	TargetDocumentID *uint
 }
 
 func (s *UploadService) InitSession(ctx context.Context, in InitUploadInput) (*dto.InitUploadResponse, error) {
 	if err := ValidateResumableUploadMeta(in.FileName, in.ContentType, in.FileSize); err != nil {
 		return nil, err
 	}
-	if err := s.validateFolder(in.FolderID, in.UserID, in.IsAdmin); err != nil {
+	if in.TargetDocumentID != nil {
+		if s.versions == nil {
+			return nil, errors.New("ajout de version indisponible")
+		}
+		if err := s.versions.AssertCanAddVersion(*in.TargetDocumentID, in.UserID, in.Role); err != nil {
+			return nil, err
+		}
+		in.FolderID = nil
+	} else if err := s.validateFolder(in.FolderID, in.UserID, in.IsAdmin); err != nil {
 		return nil, err
 	}
-	s.cleanupStaleSessions(ctx, in.UserID)
+	s.cleanupStaleSessions(ctx, in.UserID, staleSessionAge())
+
+	// La reprise précède le contrôle de quota : la session réserve déjà ses octets.
+	sha := strings.TrimSpace(in.FileSHA256)
+	if existing := s.findResumable(in, sha); existing != nil {
+		if res, err := s.resumeResponse(ctx, existing); err == nil {
+			_ = s.uploadRepo.Touch(existing.ID)
+			return res, nil
+		}
+		// L'upload multipart n'existe plus côté stockage : on repart de zéro.
+		_ = s.Abort(ctx, existing.ID, in.UserID)
+	}
 	if err := s.quota.CheckStorage(ctx, in.UserID, in.FileSize); err != nil {
 		return nil, err
-	}
-
-	sha := strings.TrimSpace(in.FileSHA256)
-	if sha != "" {
-		if existing, err := s.uploadRepo.FindActiveByUserAndHash(in.UserID, sha); err == nil && existing != nil {
-			return s.resumeResponse(ctx, existing)
-		}
 	}
 
 	if err := s.ensureConcurrentSlot(ctx, in.UserID); err != nil {
 		return nil, err
 	}
-	if sha != "" {
-		ok, err := s.quota.TryAcquireUploadLock(ctx, in.UserID, sha)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, errors.New("upload already in progress for this file")
-		}
-	}
-
 	partSize := config.PartSizeForFile(in.FileSize)
 	objectKey := config.NewArchiveObjectName(in.FileName)
 	contentType := in.ContentType
@@ -104,37 +115,32 @@ func (s *UploadService) InitSession(ctx context.Context, in InitUploadInput) (*d
 
 	uploadID, err := config.NewMultipartUpload(ctx, s.bucket, objectKey, contentType)
 	if err != nil {
-		if sha != "" {
-			s.quota.ReleaseUploadLock(ctx, in.UserID, sha)
-		}
 		return nil, err
 	}
 
 	sessionID := uuid.New()
 	expires := time.Now().Add(s.sessionTTL)
 	session := &models.UploadSession{
-		ID:             sessionID,
-		UserID:         in.UserID,
-		FileName:       in.FileName,
-		FileSize:       in.FileSize,
-		ContentType:    contentType,
-		FileSHA256:     sha,
-		MinioBucket:    s.bucket,
-		MinioUploadID:  uploadID,
-		MinioObjectKey: objectKey,
-		PartSize:       partSize,
-		Status:         models.UploadStatusUploading,
-		FolderID:       in.FolderID,
-		Title:          in.Title,
-		Description:    in.Description,
-		Category:       in.Category,
-		ExpiresAt:      expires,
+		ID:               sessionID,
+		UserID:           in.UserID,
+		FileName:         in.FileName,
+		FileSize:         in.FileSize,
+		ContentType:      contentType,
+		FileSHA256:       sha,
+		MinioBucket:      s.bucket,
+		MinioUploadID:    uploadID,
+		MinioObjectKey:   objectKey,
+		PartSize:         partSize,
+		Status:           models.UploadStatusUploading,
+		FolderID:         in.FolderID,
+		Title:            truncateRunes(in.Title, 255),
+		Description:      in.Description,
+		Category:         in.Category,
+		ExpiresAt:        expires,
+		TargetDocumentID: in.TargetDocumentID,
 	}
 	if err := s.uploadRepo.CreateSession(session); err != nil {
 		_ = config.AbortMultipartUpload(ctx, s.bucket, objectKey, uploadID)
-		if sha != "" {
-			s.quota.ReleaseUploadLock(ctx, in.UserID, sha)
-		}
 		return nil, err
 	}
 	RecordUploadInit()
@@ -206,6 +212,7 @@ func (s *UploadService) PresignPart(ctx context.Context, sessionID uuid.UUID, us
 	if partNumber < 1 || partNumber > total {
 		return nil, fmt.Errorf("invalid part number")
 	}
+	_ = s.uploadRepo.Touch(session.ID)
 	url, err := config.PresignUploadPart(ctx, session.MinioBucket, session.MinioObjectKey, session.MinioUploadID, partNumber)
 	if err != nil {
 		return nil, err
@@ -218,7 +225,7 @@ func (s *UploadService) PresignPart(ctx context.Context, sessionID uuid.UUID, us
 	}, nil
 }
 
-func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userID uint, parts []dto.CompletePartInput) (*dto.CompleteUploadResponse, error) {
+func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userID uint, role string, parts []dto.CompletePartInput) (*dto.CompleteUploadResponse, error) {
 	session, err := s.loadOwnedSession(sessionID, userID)
 	if err != nil {
 		return nil, err
@@ -237,6 +244,16 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 		return nil, fmt.Errorf("session aborted")
 	}
 
+	if session.TargetDocumentID != nil {
+		// Les droits peuvent avoir changé pendant le transfert.
+		if s.versions == nil {
+			return nil, errors.New("ajout de version indisponible")
+		}
+		if err := s.versions.AssertCanAddVersion(*session.TargetDocumentID, userID, role); err != nil {
+			return nil, err
+		}
+	}
+
 	session.Status = models.UploadStatusCompleting
 	_ = s.uploadRepo.UpdateSession(session)
 
@@ -250,6 +267,16 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 		session.Status = models.UploadStatusUploading
 		_ = s.uploadRepo.UpdateSession(session)
 		return nil, fmt.Errorf("missing parts: got %d, need %d", len(merged), expected)
+	}
+
+	var stored int64
+	for _, p := range minioParts {
+		stored += p.Size
+	}
+	if stored != session.FileSize {
+		session.Status = models.UploadStatusUploading
+		_ = s.uploadRepo.UpdateSession(session)
+		return nil, fmt.Errorf("taille recue incorrecte: %d octets sur %d", stored, session.FileSize)
 	}
 
 	completeParts := make([]minio.CompletePart, 0, len(merged))
@@ -275,9 +302,13 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 		return nil, err
 	}
 
+	if session.TargetDocumentID != nil {
+		return s.completeVersion(ctx, session)
+	}
+
 	title := session.Title
 	if title == "" {
-		title = session.FileName
+		title = truncateRunes(session.FileName, 255)
 	}
 	category := session.Category
 	if category == "" {
@@ -317,7 +348,6 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 	if err := s.uploadRepo.UpdateSession(session); err != nil {
 		return nil, err
 	}
-	s.quota.ReleaseUploadLock(ctx, session.UserID, session.FileSHA256)
 	RecordUploadComplete()
 	jobqueue.EnqueueAfterUpload(ctx, doc)
 	if !jobqueue.HasClient() {
@@ -336,6 +366,29 @@ func (s *UploadService) Complete(ctx context.Context, sessionID uuid.UUID, userI
 	}, nil
 }
 
+func (s *UploadService) completeVersion(ctx context.Context, session *models.UploadSession) (*dto.CompleteUploadResponse, error) {
+	docID := *session.TargetDocumentID
+	err := s.versions.PublishUploadedVersion(ctx, docID, session.UserID, UploadedObject{
+		Bucket: session.MinioBucket, Key: session.MinioObjectKey, FileName: session.FileName,
+		MimeType: session.ContentType, SHA256: session.FileSHA256, Comment: session.Description,
+		Size: session.FileSize,
+	})
+	if err != nil {
+		session.Status = models.UploadStatusFailed
+		session.ErrorMessage = err.Error()
+		_ = s.uploadRepo.UpdateSession(session)
+		return nil, err
+	}
+	session.Status = models.UploadStatusCompleted
+	session.DocumentID = &docID
+	session.ErrorMessage = ""
+	if err := s.uploadRepo.UpdateSession(session); err != nil {
+		return nil, err
+	}
+	RecordUploadComplete()
+	return &dto.CompleteUploadResponse{DocumentID: docID, Title: session.FileName, Status: session.Status}, nil
+}
+
 func (s *UploadService) Abort(ctx context.Context, sessionID uuid.UUID, userID uint) error {
 	session, err := s.loadOwnedSession(sessionID, userID)
 	if err != nil {
@@ -347,7 +400,6 @@ func (s *UploadService) Abort(ctx context.Context, sessionID uuid.UUID, userID u
 	_ = config.AbortMultipartUpload(ctx, session.MinioBucket, session.MinioObjectKey, session.MinioUploadID)
 	session.Status = models.UploadStatusAborted
 	_ = s.uploadRepo.UpdateSession(session)
-	s.quota.ReleaseUploadLock(ctx, session.UserID, session.FileSHA256)
 	RecordUploadAbort()
 	return nil
 }
@@ -356,32 +408,66 @@ func (s *UploadService) ensureConcurrentSlot(ctx context.Context, userID uint) e
 	if err := s.quota.CheckConcurrent(ctx, userID); err == nil {
 		return nil
 	}
-	s.cleanupStaleSessions(ctx, userID)
+	// Toutes les places sont prises : libérer les transferts inactifs depuis longtemps.
+	s.cleanupStaleSessions(ctx, userID, time.Hour)
 	return s.quota.CheckConcurrent(ctx, userID)
 }
 
-// cleanupStaleSessions aborts abandoned MPU sessions (failed client uploads, idle transfers).
-func (s *UploadService) cleanupStaleSessions(ctx context.Context, userID uint) {
-	now := time.Now()
-	cutoffIdle := now.Add(-15 * time.Minute)
-	seen := map[uuid.UUID]struct{}{}
-	abort := func(session models.UploadSession) {
-		if _, ok := seen[session.ID]; ok {
-			return
-		}
-		seen[session.ID] = struct{}{}
-		_ = s.Abort(ctx, session.ID, userID)
-	}
-	if rows, err := s.uploadRepo.ListActiveWithoutParts(userID, 50); err == nil {
-		for _, row := range rows {
-			abort(row)
+// staleSessionAge : au-delà de cette inactivité, un transfert est considéré abandonné.
+func staleSessionAge() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("UPLOAD_STALE_HOURS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return time.Duration(n) * time.Hour
 		}
 	}
-	if rows, err := s.uploadRepo.ListStaleActive(userID, cutoffIdle, 50); err == nil {
-		for _, row := range rows {
-			abort(row)
-		}
+	return 24 * time.Hour
+}
+
+// cleanupStaleSessions aborts transfers with no client activity for idleFor.
+// Les parts vont directement du navigateur au stockage : une session sans part
+// enregistrée en base est normale pendant un transfert et ne doit pas être annulée.
+func (s *UploadService) cleanupStaleSessions(ctx context.Context, userID uint, idleFor time.Duration) {
+	rows, err := s.uploadRepo.ListStaleActive(userID, time.Now().Add(-idleFor), 50)
+	if err != nil {
+		return
 	}
+	for _, row := range rows {
+		_ = s.Abort(ctx, row.ID, userID)
+	}
+}
+
+// findResumable retrouve une session active correspondant exactement au même transfert.
+func (s *UploadService) findResumable(in InitUploadInput, sha string) *models.UploadSession {
+	var candidate *models.UploadSession
+	if id, err := uuid.Parse(strings.TrimSpace(in.ResumeSessionID)); err == nil {
+		candidate, _ = s.loadOwnedSession(id, in.UserID)
+	}
+	if candidate == nil && sha != "" {
+		candidate, _ = s.uploadRepo.FindActiveByUserAndHash(in.UserID, sha)
+	}
+	if candidate == nil || !sameTransfer(candidate, in) {
+		return nil
+	}
+	return candidate
+}
+
+func sameTransfer(session *models.UploadSession, in InitUploadInput) bool {
+	if session.Status != models.UploadStatusPending && session.Status != models.UploadStatusUploading {
+		return false
+	}
+	sameFolder := (session.FolderID == nil && in.FolderID == nil) ||
+		(session.FolderID != nil && in.FolderID != nil && *session.FolderID == *in.FolderID)
+	sameTarget := (session.TargetDocumentID == nil && in.TargetDocumentID == nil) ||
+		(session.TargetDocumentID != nil && in.TargetDocumentID != nil && *session.TargetDocumentID == *in.TargetDocumentID)
+	return sameFolder && sameTarget && session.FileName == in.FileName && session.FileSize == in.FileSize
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }
 
 // CleanupExpired aborts MPU sessions past expiry (cron).
@@ -396,7 +482,6 @@ func (s *UploadService) CleanupExpired(ctx context.Context) (int, error) {
 		row.Status = models.UploadStatusAborted
 		row.ErrorMessage = "expired"
 		_ = s.uploadRepo.UpdateSession(&row)
-		s.quota.ReleaseUploadLock(ctx, row.UserID, row.FileSHA256)
 		n++
 	}
 	return n, nil

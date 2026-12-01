@@ -12,12 +12,10 @@ import (
 
 func CORS() echo.MiddlewareFunc {
 	allowed := map[string]struct{}{
-		"http://localhost:3000":  {},
-		"http://127.0.0.1:3000":  {},
-		"http://localhost:5173":  {},
-		"http://127.0.0.1:5173":  {},
-		"http://localhost:4001":  {}, // Pydio Cells — plugin archivage navigateur
-		"http://127.0.0.1:4001":  {},
+		"http://localhost:3000": {},
+		"http://127.0.0.1:3000": {},
+		"http://localhost:5173": {},
+		"http://127.0.0.1:5173": {},
 	}
 	if u := strings.TrimSpace(os.Getenv("FRONTEND_URL")); u != "" {
 		allowed[strings.TrimRight(u, "/")] = struct{}{}
@@ -34,7 +32,7 @@ func CORS() echo.MiddlewareFunc {
 	return middleware.CORSWithConfig(middleware.CORSConfig{
 		AllowCredentials: true,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Pydio-Token", "X-Pydio-Signature"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
 		AllowOriginFunc: func(origin string) (bool, error) {
 			if origin == "" {
 				// Prod: no Origin header — deny (blocks naive CSRF from <form> without Origin in some cases)

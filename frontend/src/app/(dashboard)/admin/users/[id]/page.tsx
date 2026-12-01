@@ -25,11 +25,9 @@ import {
   deleteUser,
   getUser,
   resendCredentials,
-  syncPydio,
   updateUser,
 } from "@/services/admin.service";
 
-import { ARCHIFLOW_PLUS } from "@/lib/branding";
 import { ASSIGNABLE_ROLES, ROLE_LABELS, type PlatformRole } from "@/lib/roles";
 import { useConfirm } from "@/components/feedback/confirm-provider";
 
@@ -116,10 +114,10 @@ export default function AdminUserDetailPage() {
         setSuccess(
           res.email_sent
             ? "Nouveau mot de passe temporaire envoye par e-mail"
-            : "Mot de passe regenere (SMTP inactif — voir logs)",
+            : "E-mail non envoye",
         );
       } else {
-        setSuccess(`Compte ${ARCHIFLOW_PLUS} synchronise`);
+        setSuccess("Action effectuee");
       }
     } catch (err: unknown) {
       const ax = err as { response?: { data?: { error?: string } } };
@@ -134,19 +132,21 @@ export default function AdminUserDetailPage() {
     if (
       !(await confirm({
         title: "Supprimer l'utilisateur",
-        description: `Supprimer ${detail.email} ? Compte ArchiFlow et ${ARCHIFLOW_PLUS} seront retires.`,
+        description: `Supprimer ${detail.email} ? Son compte sera supprime.`,
         confirmLabel: "Supprimer",
         destructive: true,
       }))
     ) {
       return;
     }
+    setActionLoading("delete");
     try {
       await deleteUser(detail.id);
       router.push("/admin/users");
     } catch (err: unknown) {
       const ax = err as { response?: { data?: { error?: string } } };
       setError(ax.response?.data?.error || "Suppression impossible");
+      setActionLoading(null);
     }
   };
 
@@ -159,7 +159,7 @@ export default function AdminUserDetailPage() {
       <PageHeader
         eyebrow="Administration"
         title={detail ? detail.email : "Utilisateur"}
-        description={`Fiche utilisateur, compte ${ARCHIFLOW_PLUS} et actions admin`}
+        description="Fiche utilisateur et actions admin"
         icon={<ShieldCheck className="h-6 w-6" weight="duotone" />}
         actions={
           <Button variant="outline" size="sm" asChild className="gap-1.5">
@@ -285,51 +285,8 @@ export default function AdminUserDetailPage() {
           </PagePanel>
 
           <div className="space-y-6">
-            <PagePanel title="Comptes externes" subtitle={ARCHIFLOW_PLUS}>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
-                    <th className="py-2 font-medium">Application</th>
-                    <th className="py-2 font-medium">Statut</th>
-                    <th className="py-2 font-medium">ID</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="border-b border-border">
-                    <td className="py-3 font-medium text-foreground">
-                      {ARCHIFLOW_PLUS}
-                    </td>
-                    <td className="py-3">
-                      <span
-                        className={
-                          detail.pydio_linked
-                            ? "text-accent-soft-foreground font-medium"
-                            : "text-warning-soft-foreground font-medium"
-                        }
-                      >
-                        {detail.pydio_linked ? "Lie" : "Non lie"}
-                      </span>
-                    </td>
-                    <td className="py-3 font-mono text-xs text-muted-foreground">
-                      {detail.pydio_user_id || "—"}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+            <PagePanel title="Identifiants" subtitle="Mot de passe temporaire">
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                  disabled={actionLoading !== null}
-                  onClick={() => runAction("sync", () => syncPydio(detail.id))}
-                >
-                  <ArrowsClockwise className="h-4 w-4" />
-                  {actionLoading === "sync"
-                    ? "Sync..."
-                    : `Synchroniser ${ARCHIFLOW_PLUS}`}
-                </Button>
                 <Button
                   type="button"
                   variant="outline"
@@ -347,8 +304,7 @@ export default function AdminUserDetailPage() {
                 </Button>
               </div>
               <p className="mt-3 text-xs text-muted-foreground">
-                Sync regenere un mot de passe temporaire pour ArchiFlow et{" "}
-                {ARCHIFLOW_PLUS}. Renvoyer envoie aussi un e-mail si SMTP actif.
+                Genere un mot de passe temporaire et l&apos;envoie par e-mail. Le mot de passe n&apos;est remplace que si l&apos;e-mail part (SMTP requis).
               </p>
             </PagePanel>
 
@@ -358,7 +314,9 @@ export default function AdminUserDetailPage() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5 text-destructive hover:text-destructive"
-                disabled={detail.id === currentUser?.id}
+                disabled={
+                  detail.id === currentUser?.id || actionLoading === "delete"
+                }
                 onClick={handleDelete}
               >
                 <Trash className="h-4 w-4" />

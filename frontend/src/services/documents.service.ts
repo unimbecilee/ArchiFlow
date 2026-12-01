@@ -2,11 +2,20 @@ import api from "@/lib/api";
 import { apiUrl } from "@/lib/api-base";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { fetchAuthenticated, readFetchError } from "@/lib/fetch-auth";
-import { MAX_IMPORT_FILE_BYTES } from "@/lib/upload-accept";
-import { MAX_RESUMABLE_FILE_BYTES } from "@/lib/upload-limits";
+import {
+  MAX_RESUMABLE_ACTIVE_FILES,
+  MAX_RESUMABLE_FILE_BYTES,
+  MAX_RESUMABLE_FILE_GB,
+} from "@/lib/upload-limits";
+import { getDocument } from "@/services/collaboration.service";
+import {
+  isSftpGoHotPathEnabled,
+  putFilesViaSftpGo,
+} from "@/services/sftpgo-upload.service";
 import {
   isResumableFile,
   putFileResumable,
+  withApiRetry,
   type ResumableProgress,
 } from "@/services/resumable-upload.service";
 import type {
@@ -126,6 +135,18 @@ export async function moveDocument(
   return res.data.data;
 }
 
+/** Renomme un document ou modifie sa description. */
+export async function updateDocument(
+  id: number,
+  data: { titre?: string; description?: string },
+): Promise<Document> {
+  const res = await api.patch<{ success: boolean; data: Document }>(
+    `/api/documents/${id}`,
+    data,
+  );
+  return res.data.data;
+}
+
 export async function updateDocumentClassification(
   id: number,
   data: { classification?: string; department?: string },
@@ -146,7 +167,6 @@ export async function uploadDocument(
     folder_id?: number | null;
   },
 ): Promise<Document> {
-  const MAX_CONTENT_LENGTH = 20 * 1024 * 1024;
   if (file.size > MAX_CONTENT_LENGTH) {
     throw new Error(
       `Fichier trop volumineux (MAX_CONTENT_LENGTH=${MAX_CONTENT_LENGTH})`,
@@ -173,6 +193,16 @@ export type UploadBatchResult = {
   error?: string;
 };
 
+type UploadItem = {
+  file: File;
+  titre?: string;
+  folder_id?: number | null;
+  relative_path?: string;
+};
+
+const SFTPGO_FALLBACK =
+  /SFTPGo upload hot path disabled|SFTPGo integration disabled|trop gros|MPU|mode.?s3/i;
+
 export type UploadBatchMeta = {
   description?: string;
   type_document?: string;
@@ -188,59 +218,37 @@ export type UploadBatchProgress = {
   resumable?: ResumableProgress;
 };
 
-/** Import — hot path Browser→SFTPGo→MinIO ; fallback HTTP/MPU si SFTPGo indisponible. */
+/** Import : SFTPGo si activé, sinon HTTP classique (petits fichiers) ou multipart direct. */
 export async function uploadDocuments(
-  items: Array<{
-    file: File;
-    titre?: string;
-    folder_id?: number | null;
-    relative_path?: string;
-  }>,
+  items: UploadItem[],
   meta: UploadBatchMeta,
   onProgress?: (p: UploadBatchProgress) => void,
   signal?: AbortSignal,
 ): Promise<UploadBatchResult[]> {
   if (items.length === 0) return [];
-
-  // MAX_CONTENT_LENGTH = classic multipart ceiling; larger files use SFTPGo / MPU.
-  for (const it of items) {
-    if (it.file.size > MAX_RESUMABLE_FILE_BYTES) {
-      throw new Error(
-        `Fichier trop volumineux (MAX_CONTENT_LENGTH resumable / ${MAX_RESUMABLE_FILE_BYTES} bytes)`,
-      );
-    }
+  if (!isSftpGoHotPathEnabled()) {
+    return uploadDirect(items, meta, onProgress, signal);
   }
 
-  try {
-    const { putFilesViaSftpGo } =
-      await import("@/services/sftpgo-upload.service");
-    const byFolder = new Map<string, typeof items>();
-    for (const it of items) {
-      const fid = it.folder_id !== undefined ? it.folder_id : meta.folder_id;
-      const key = fid == null ? "root" : String(fid);
-      const list = byFolder.get(key) ?? [];
-      list.push(it);
-      byFolder.set(key, list);
-    }
-
-    const all: UploadBatchResult[] = [];
-    let done = 0;
-    for (const [key, group] of Array.from(byFolder.entries())) {
-      const folder_id = key === "root" ? null : Number(key);
+  const byFolder = new Map<number | null, UploadItem[]>();
+  for (const it of items) {
+    const fid = (it.folder_id !== undefined ? it.folder_id : meta.folder_id) ?? null;
+    byFolder.set(fid, [...(byFolder.get(fid) ?? []), it]);
+  }
+  const results: UploadBatchResult[] = [];
+  const fallback: UploadItem[] = [];
+  for (const [folder_id, group] of Array.from(byFolder.entries())) {
+    try {
       const batch = await putFilesViaSftpGo(
         group.map((it) => ({
           file: it.file,
           titre: it.titre,
           relative_path: it.relative_path,
         })),
-        {
-          folder_id,
-          description: meta.description,
-          category: meta.type_document,
-        },
+        { folder_id, description: meta.description, category: meta.type_document },
         (p) =>
           onProgress?.({
-            done: done + p.filesDone,
+            done: results.length + p.filesDone,
             total: items.length,
             currentName: p.fileName,
             bytesUploaded: p.bytesUploaded,
@@ -248,138 +256,105 @@ export async function uploadDocuments(
           }),
         signal,
       );
-      done += group.length;
-      all.push(...batch);
+      for (const row of batch) {
+        const item = group.find((it) => it.file === row.file);
+        if (row.error && item && SFTPGO_FALLBACK.test(row.error)) fallback.push(item);
+        else results.push(row);
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      fallback.push(...group);
     }
-    const disabled = all.every(
-      (r) =>
-        r.error &&
-        /SFTPGo upload hot path disabled|SFTPGo integration disabled/i.test(
-          r.error,
-        ),
-    );
-    if (disabled) {
-      // fall through to classic / MPU
-    } else {
-      // MPU fallback for files SFTPGo rejected as too large (mode=s3).
-      const needsMpu = all.filter(
-        (r) =>
-          r.error &&
-          /trop gros|MPU|mode.?s3|utilise MPU/i.test(r.error),
-      );
-      if (needsMpu.length === 0) return all;
+  }
+  if (fallback.length === 0) return results;
+  return [
+    ...results,
+    ...(await uploadDirect(fallback, meta, onProgress, signal)),
+  ];
+}
 
-      const recovered: UploadBatchResult[] = [];
-      for (const row of all) {
-        if (
-          !row.error ||
-          !/trop gros|MPU|mode.?s3|utilise MPU/i.test(row.error)
-        ) {
-          recovered.push(row);
-          continue;
-        }
-        const item = items.find((it) => it.file === row.file);
-        const title =
-          item?.titre?.trim() ||
-          row.file.name.replace(/\.[^.]+$/, "") ||
-          row.file.name;
-        const targetFolder =
-          item?.folder_id !== undefined ? item.folder_id : meta.folder_id;
-        try {
-          const document = await putFileResumable(
-            row.file,
+/** Envoi parallèle : plusieurs fichiers à la fois, les plus gros découpés en parts. */
+async function uploadDirect(
+  items: UploadItem[],
+  meta: UploadBatchMeta,
+  onProgress?: (p: UploadBatchProgress) => void,
+  signal?: AbortSignal,
+): Promise<UploadBatchResult[]> {
+  const results = new Array<UploadBatchResult>(items.length);
+  const sent = new Array<number>(items.length).fill(0);
+  const bytesTotal = items.reduce((sum, it) => sum + it.file.size, 0);
+  let done = 0;
+
+  const report = (index: number, resumable?: ResumableProgress) =>
+    onProgress?.({
+      done,
+      total: items.length,
+      currentName: items[index].file.name,
+      bytesUploaded: sent.reduce((sum, n) => sum + n, 0),
+      bytesTotal,
+      resumable,
+    });
+
+  const uploadOne = async (index: number) => {
+    const { file, titre, folder_id } = items[index];
+    const targetFolder = folder_id !== undefined ? folder_id : meta.folder_id;
+    const title = Array.from(
+      titre?.trim() || file.name.replace(/\.[^.]+$/, "") || file.name,
+    )
+      .slice(0, 255)
+      .join("");
+    report(index);
+    try {
+      if (file.size > MAX_RESUMABLE_FILE_BYTES) {
+        throw new Error(
+          `Fichier trop volumineux (max ${MAX_RESUMABLE_FILE_GB / 1024} To)`,
+        );
+      }
+      const document = isResumableFile(file)
+        ? await putFileResumable(
+            file,
             {
               title,
               description: meta.description,
               category: meta.type_document,
               folder_id: targetFolder,
             },
-            (resumable) =>
-              onProgress?.({
-                done: recovered.filter((r) => r.document).length,
-                total: items.length,
-                currentName: row.file.name,
-                bytesUploaded: resumable.bytesUploaded,
-                bytesTotal: resumable.bytesTotal,
-                resumable,
-              }),
+            (resumable) => {
+              sent[index] = resumable.bytesUploaded;
+              report(index, resumable);
+            },
             signal,
-          );
-          recovered.push({ file: row.file, document });
-        } catch (err) {
-          recovered.push({
-            file: row.file,
-            error: getApiErrorMessage(err, "Echec upload MPU"),
-          });
-        }
-      }
-      return recovered;
-    }
-  } catch {
-    // fall through to legacy
-  }
-
-  const results: UploadBatchResult[] = [];
-  const total = items.length;
-  for (let i = 0; i < items.length; i++) {
-    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const { file, titre, folder_id } = items[i];
-    const targetFolder = folder_id !== undefined ? folder_id : meta.folder_id;
-    onProgress?.({ done: i, total, currentName: file.name });
-    const title =
-      titre?.trim() || file.name.replace(/\.[^.]+$/, "") || file.name;
-    try {
-      if (file.size > MAX_RESUMABLE_FILE_BYTES) {
-        throw new Error(
-          `Fichier trop volumineux (max ${MAX_RESUMABLE_FILE_BYTES / (1 << 30)} Go)`,
-        );
-      }
-      if (
-        file.size > MAX_CONTENT_LENGTH &&
-        file.size > MAX_IMPORT_FILE_BYTES &&
-        !isResumableFile(file)
-      ) {
-        throw new Error(
-          `Fichier depasse MAX_CONTENT_LENGTH=${MAX_CONTENT_LENGTH}`,
-        );
-      }
-      let document: Document;
-      const uploadMeta = {
-        title,
-        description: meta.description,
-        category: meta.type_document,
-        folder_id: targetFolder,
-      };
-      if (isResumableFile(file)) {
-        // MPU path — size already gated by MAX_CONTENT_LENGTH / MAX_RESUMABLE_FILE_BYTES
-        document = await putFileResumable(
-          file,
-          uploadMeta,
-          (resumable) =>
-            onProgress?.({
-              done: i,
-              total,
-              currentName: file.name,
-              bytesUploaded: resumable.bytesUploaded,
-              bytesTotal: resumable.bytesTotal,
-              resumable,
+          )
+        : await withApiRetry(() =>
+            uploadDocument(file, {
+              titre: title,
+              description: meta.description,
+              type_document: meta.type_document,
+              folder_id: targetFolder,
             }),
-          signal,
-        );
-      } else {
-        document = await uploadDocument(file, {
-          titre: title,
-          description: meta.description,
-          type_document: meta.type_document,
-          folder_id: targetFolder,
-        });
-      }
-      results.push({ file, document });
+          );
+      results[index] = { file, document };
     } catch (err) {
-      results.push({ file, error: getApiErrorMessage(err, "Echec upload") });
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      results[index] = { file, error: getApiErrorMessage(err, "Echec upload") };
     }
-    onProgress?.({ done: i + 1, total, currentName: file.name });
-  }
+    sent[index] = file.size;
+    done++;
+    report(index);
+  };
+
+  let cursor = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(MAX_RESUMABLE_ACTIVE_FILES, items.length) },
+      async () => {
+        while (cursor < items.length) {
+          if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          await uploadOne(cursor++);
+        }
+      },
+    ),
+  );
   return results;
 }
 
@@ -500,18 +475,30 @@ export function downloadUrl(id: number): string {
   return apiUrl(`/api/documents/${id}/download`);
 }
 
+/** Au-delà, le fichier n'est plus chargé en mémoire : le navigateur le télécharge en direct. */
+const DIRECT_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+
 export async function downloadDocumentFile(
   id: number,
   fileName: string,
 ): Promise<void> {
+  const doc = await getDocument(id).catch(() => null);
+  const a = document.createElement("a");
+  a.download = fileName;
+  if (doc && (doc.taille ?? 0) > DIRECT_DOWNLOAD_BYTES) {
+    const res = await api.get<{ success: boolean; url: string }>(
+      `/api/documents/${id}/download-url`,
+    );
+    a.href = res.data.url;
+    a.click();
+    return;
+  }
   const res = await fetchAuthenticated(downloadUrl(id));
   if (!res.ok) {
     throw new Error(await readFetchError(res));
   }
   const blob = await res.blob();
-  const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = fileName;
   a.click();
   URL.revokeObjectURL(a.href);
 }

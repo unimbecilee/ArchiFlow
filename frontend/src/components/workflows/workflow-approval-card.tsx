@@ -1,14 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   ArrowsOut,
   ArrowSquareOut,
+  ArrowUUpLeft,
   CheckCircle,
   DownloadSimple,
   Eye,
+  ShieldCheck,
+  Siren,
+  UserSwitch,
   XCircle,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +27,14 @@ import {
 import { ErrorBanner } from "@/components/layout/error-banner";
 import { getDocument } from "@/services/collaboration.service";
 import { downloadDocumentFile } from "@/services/documents.service";
-import { approveInstance, rejectInstance } from "@/services/workflows.service";
+import {
+  approveInstance,
+  getWorkflowInstance,
+  rejectInstance,
+  returnInstance,
+  type DecisionPayload,
+} from "@/services/workflows.service";
+import { consultationLabel, dueLabel } from "@/lib/workflow-labels";
 import { getApiErrorMessage } from "@/lib/api-error";
 import type { Document } from "@/types/documents";
 import type { WorkflowInstance } from "@/types/workflows";
@@ -33,11 +44,24 @@ type Props = {
   onRefresh: () => void;
 };
 
-function statusBadge() {
+function statusBadge(item: WorkflowInstance) {
   return (
-    <span className="rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-medium text-warning-soft-foreground">
-      En cours
-    </span>
+    <div className="flex flex-col items-end gap-1">
+      <span
+        className={
+          item.en_retard
+            ? "rounded-full bg-destructive-soft px-2.5 py-0.5 text-[11px] font-medium text-destructive-soft-foreground"
+            : "rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-medium text-warning-soft-foreground"
+        }
+      >
+        {item.en_retard ? "En retard" : "En cours"}
+      </span>
+      {item.echeance && (
+        <span className="text-[10px] text-muted-foreground">
+          Échéance {dueLabel(item.echeance)}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -45,8 +69,9 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
   const [doc, setDoc] = useState<Document | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
-  const [verified, setVerified] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
+  const [attested, setAttested] = useState(false);
+  // Preuve de consultation tenue par le serveur (aperçu ou téléchargement du document).
+  const [consulted, setConsulted] = useState<string>(item.consulte ?? "");
   const [comment, setComment] = useState("");
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -55,35 +80,53 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
   useEffect(() => {
     setLoadingDoc(true);
     setLoadError(null);
-    setVerified(false);
-    setDownloaded(false);
+    setAttested(false);
     getDocument(item.document_id)
       .then(setDoc)
       .catch(() =>
-        setLoadError("Impossible de charger le document pour verification."),
+        setLoadError("Impossible de charger le document pour vérification."),
       )
       .finally(() => setLoadingDoc(false));
   }, [item.document_id, item.id]);
 
-  const needsDownloadAck =
-    doc != null &&
-    !isInlinePreviewable(doc.mime_type) &&
-    doc.previewable !== true;
-  const canDecide =
-    verified &&
-    (!needsDownloadAck || downloaded) &&
-    !acting &&
-    !loadingDoc &&
-    doc != null;
+  // Interroge le serveur : l'ouverture de l'aperçu ou le téléchargement y est enregistré.
+  const refreshConsultation = useCallback(async () => {
+    try {
+      const detail = await getWorkflowInstance(item.id);
+      setConsulted(detail.consulte ?? "");
+      return detail.consulte ?? "";
+    } catch {
+      return "";
+    }
+  }, [item.id]);
 
-  const act = async (fn: (id: number, c?: string) => Promise<void>) => {
+  useEffect(() => {
+    if (consulted) return;
+    let tries = 0;
+    const timer = window.setInterval(async () => {
+      tries += 1;
+      const k = await refreshConsultation();
+      if (k || tries >= 12) window.clearInterval(timer);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [consulted, refreshConsultation, doc]);
+
+  const needsComment = comment.trim().length === 0;
+  const baseReady = attested && !!consulted && !acting && !loadingDoc && doc != null;
+
+  const act = async (fn: (id: number, p: DecisionPayload) => Promise<void>) => {
     setActing(true);
     setActionError(null);
     try {
-      await fn(item.id, comment.trim() || undefined);
+      await fn(item.id, {
+        commentaire: comment.trim() || undefined,
+        attestation: attested,
+      });
       onRefresh();
     } catch (e) {
-      setActionError(getApiErrorMessage(e, "Action impossible"));
+      const msg = getApiErrorMessage(e, "Action impossible");
+      setActionError(msg);
+      void refreshConsultation();
     } finally {
       setActing(false);
     }
@@ -107,13 +150,30 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
               <p className="text-sm text-muted-foreground">
                 {item.workflow_nom} · {item.etape_courante_nom || "—"}
               </p>
-              <p className="text-xs text-muted-foreground">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {item.par_delegation && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-info-soft px-2 py-0.5 font-medium text-info-soft-foreground">
+                    <UserSwitch className="h-3 w-3" /> Par délégation
+                  </span>
+                )}
+                {item.escalated_at && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive-soft px-2 py-0.5 font-medium text-destructive-soft-foreground">
+                    <Siren className="h-3 w-3" weight="fill" /> Escaladée
+                  </span>
+                )}
+                {item.round && item.round > 1 && (
+                  <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-foreground">
+                    Tour {item.round}
+                  </span>
+                )}
+                <span>
                 Instance #{item.id}
                 {item.date_debut &&
                   ` · Demande du ${new Date(item.date_debut).toLocaleString("fr-FR")}`}
+                </span>
               </p>
             </div>
-            {statusBadge()}
+            {statusBadge(item)}
           </div>
 
           {item.commentaire?.trim() && (
@@ -166,46 +226,48 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
                 className="h-4 w-4 text-accent-soft-foreground"
                 weight="duotone"
               />
-              Verification avant decision
+              Vérification avant décision
             </div>
+
+            {consulted ? (
+              <p className="flex items-center gap-2 rounded-xl bg-accent-soft px-3 py-2 text-xs font-medium text-accent-soft-foreground">
+                <ShieldCheck className="h-4 w-4" weight="fill" />
+                Consultation enregistrée par le serveur ({consultationLabel(consulted)}).
+              </p>
+            ) : (
+              <p className="rounded-xl border border-warning/30 bg-warning-soft/60 px-3 py-2 text-xs text-warning-soft-foreground">
+                Ouvrez l&apos;aperçu ou téléchargez le fichier : le serveur
+                enregistre votre consultation, indispensable pour décider.
+              </p>
+            )}
 
             <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-muted/40 px-4 py-3 transition-colors hover:bg-muted">
               <Checkbox
-                checked={verified}
-                onCheckedChange={(v) => setVerified(!!v)}
+                checked={attested}
+                onCheckedChange={(v) => setAttested(!!v)}
                 className="mt-0.5"
                 aria-describedby={`verify-hint-${item.id}`}
               />
               <span className="text-sm leading-snug text-foreground">
-                J&apos;ai consulte le document et je confirme pouvoir approuver
-                ou rejeter en connaissance de cause.
+                J&apos;atteste avoir pris connaissance de ce document (version{" "}
+                {doc?.current_version_number ?? "courante"}) et décider en
+                connaissance de cause.
               </span>
             </label>
             <p
               id={`verify-hint-${item.id}`}
               className="text-xs text-muted-foreground"
             >
-              Les boutons Approuver et Rejeter restent inactifs tant que cette
-              case n&apos;est pas cochee.
+              L&apos;attestation, la version et l&apos;empreinte du document sont
+              conservées avec votre décision.
             </p>
-
-            {needsDownloadAck && (
-              <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-warning/30 bg-warning-soft/50 px-4 py-3">
-                <Checkbox
-                  checked={downloaded}
-                  onCheckedChange={(v) => setDownloaded(!!v)}
-                  className="mt-0.5"
-                />
-                <span className="text-sm text-warning-soft-foreground">
-                  J&apos;ai telecharge et ouvert le fichier (apercu non
-                  disponible dans le navigateur).
-                </span>
-              </label>
-            )}
 
             <div className="space-y-2">
               <Label htmlFor={`comment-${item.id}`} className="text-foreground">
-                Commentaire (optionnel)
+                Commentaire{" "}
+                <span className="font-normal text-muted-foreground">
+                  (obligatoire pour rejeter ou renvoyer)
+                </span>
               </Label>
               <Input
                 id={`comment-${item.id}`}
@@ -221,7 +283,7 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <Button
                 size="sm"
-                disabled={!canDecide}
+                disabled={!baseReady}
                 onClick={() => act(approveInstance)}
                 className="gap-1.5 active:scale-[0.98]"
               >
@@ -231,7 +293,19 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!canDecide}
+                disabled={!baseReady || needsComment}
+                title={needsComment ? "Saisissez un commentaire" : undefined}
+                onClick={() => act(returnInstance)}
+                className="gap-1.5 active:scale-[0.98]"
+              >
+                <ArrowUUpLeft className="h-4 w-4" weight="bold" />
+                Renvoyer pour correction
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!baseReady || needsComment}
+                title={needsComment ? "Saisissez un commentaire" : undefined}
                 onClick={() => act(rejectInstance)}
                 className="gap-1.5 border-destructive/30 text-destructive-soft-foreground hover:bg-destructive-soft active:scale-[0.98]"
               >
@@ -240,12 +314,12 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
               </Button>
               <Button variant="ghost" size="sm" asChild className="gap-1.5">
                 <Link
-                  href={`/documents/${item.document_id}`}
+                  href={`/workflows/instances/${item.id}`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
                   <ArrowSquareOut className="h-4 w-4" />
-                  Fiche complete
+                  Circuit et historique
                 </Link>
               </Button>
             </div>
@@ -264,7 +338,10 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
                   size="sm"
                   className="gap-1.5"
                   type="button"
-                  onClick={() => setPreviewOpen(true)}
+                  onClick={() => {
+                    setPreviewOpen(true);
+                    window.setTimeout(() => void refreshConsultation(), 1500);
+                  }}
                 >
                   <ArrowsOut className="h-4 w-4" />
                   Agrandir
@@ -275,11 +352,10 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
                   className="gap-1.5"
                   type="button"
                   onClick={() => {
-                    setDownloaded(true);
                     void downloadDocumentFile(
                       doc.id,
                       doc.file_name || doc.titre,
-                    );
+                    ).finally(() => void refreshConsultation());
                   }}
                 >
                   <DownloadSimple className="h-4 w-4" />

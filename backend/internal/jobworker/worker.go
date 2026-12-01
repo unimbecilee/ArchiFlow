@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +40,7 @@ type Services struct {
 	UploadService        *services.UploadService
 	EmailService         *services.EmailService
 	SearchService        *services.SearchService
+	AutomationService    *services.AutomationService
 }
 
 func NewWorker(redisURL string, svc *Services, minioClient *minio.Client, clamavAddr string) (*Worker, error) {
@@ -115,14 +117,15 @@ func registerHandlers(mux *asynq.ServeMux, c *Services, clamav *antivirus.Client
 	mux.HandleFunc(jobqueue.TypeEmailSend, handleEmailSend(c))
 	mux.HandleFunc(jobqueue.TypeWebhookDeliver, handleWebhookDeliver())
 	mux.HandleFunc(jobqueue.TypeShareExpire, handleShareExpire())
-	mux.HandleFunc(jobqueue.TypeWorkflowRemind, handleWorkflowRemind())
+	mux.HandleFunc(jobqueue.TypeWorkflowRemind, handleWorkflowRemind(c))
 	mux.HandleFunc(jobqueue.TypeSearchIndex, handleSearchIndex(c))
 	mux.HandleFunc(jobqueue.TypeSearchDelete, handleSearchDelete(c))
+	mux.HandleFunc(jobqueue.TypeAutomationRun, handleAutomationRun(c))
 }
 
 func registerPeriodicJobs(scheduler *asynq.Scheduler) {
 	_, _ = scheduler.Register("@hourly", asynq.NewTask(jobqueue.TypeShareExpire, nil), asynq.TaskID("share-expire-hourly"))
-	_, _ = scheduler.Register("@every 30m", asynq.NewTask(jobqueue.TypeWorkflowRemind, nil), asynq.TaskID("workflow-remind-30m"))
+	_, _ = scheduler.Register("@every 15m", asynq.NewTask(jobqueue.TypeWorkflowRemind, nil), asynq.TaskID("workflow-automation-15m"))
 }
 
 func handleAntivirusScan(c *Services, clamav *antivirus.Client, minioClient *minio.Client) func(ctx context.Context, t *asynq.Task) error {
@@ -132,6 +135,13 @@ func handleAntivirusScan(c *Services, clamav *antivirus.Client, minioClient *min
 			return err
 		}
 		log.Printf("Antivirus scan: document=%d object=%s bucket=%s", p.DocumentID, p.ObjectName, p.Bucket)
+
+		// clamd refuse les flux au-delà de StreamMaxLength : inutile de lire un fichier trop gros.
+		if limit := envBytes("CLAMAV_MAX_BYTES", 100<<20); os.Getenv("ANTIVIRUS_REQUIRED") != "true" &&
+			objectLargerThan(ctx, minioClient, p.Bucket, p.ObjectName, limit) && c != nil && c.DocumentService != nil {
+			log.Printf("document %d above antivirus limit (%d bytes) — marking scan skipped", p.DocumentID, limit)
+			return c.DocumentService.MarkScanStatus(p.DocumentID, "skipped")
+		}
 
 		obj, err := minioClient.GetObject(ctx, p.Bucket, p.ObjectName, minio.GetObjectOptions{})
 		if err != nil {
@@ -199,6 +209,10 @@ func handleOCRProcess(c *Services, minioClient *minio.Client) func(ctx context.C
 			return err
 		}
 		log.Printf("OCR process: document=%d object=%s lang=%s", p.DocumentID, p.ObjectName, p.Language)
+		if limit := envBytes("OCR_MAX_BYTES", 200<<20); objectLargerThan(ctx, minioClient, p.Bucket, p.ObjectName, limit) {
+			log.Printf("OCR skipped for document %d: file above %d bytes", p.DocumentID, limit)
+			return nil
+		}
 
 		obj, err := minioClient.GetObject(ctx, p.Bucket, p.ObjectName, minio.GetObjectOptions{})
 		if err != nil {
@@ -230,7 +244,7 @@ func handleOCRProcess(c *Services, minioClient *minio.Client) func(ctx context.C
 			lang = "fra+eng"
 		}
 		ocrBin := resolveOCRBinary()
-		cmd := exec.CommandContext(ctx, ocrBin, "-l", lang, "--sidecar", outputPath+".txt", "--force-ocr", inputPath, outputPath)
+		cmd := exec.CommandContext(ctx, ocrBin, "-l", lang, "--sidecar", outputPath+".txt", "--force-ocr", "--image-dpi", "300", inputPath, outputPath) // dpi: images sans résolution
 		cmd.Env = append(os.Environ(), "PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin")
 		if err := cmd.Run(); err != nil {
 			log.Printf("ocrmypdf unavailable for document %d (bin=%s): %v", p.DocumentID, ocrBin, err)
@@ -362,12 +376,14 @@ func handleEmailSend(c *Services) func(ctx context.Context, t *asynq.Task) error
 		if c.EmailService == nil {
 			return nil
 		}
+		var failed error
 		for _, to := range p.To {
 			if err := c.EmailService.Send(to, p.Subject, p.Body); err != nil {
 				log.Printf("Email send failed: %v", err)
+				failed = err // la file réessaiera
 			}
 		}
-		return nil
+		return failed
 	}
 }
 
@@ -394,14 +410,44 @@ func handleShareExpire() func(ctx context.Context, t *asynq.Task) error {
 	}
 }
 
-func handleWorkflowRemind() func(ctx context.Context, t *asynq.Task) error {
+// handleWorkflowRemind : passage périodique de l'automatisation des workflows (rattrapage des étapes
+// satisfaites, rappels, escalades des validations en retard).
+func handleWorkflowRemind(c *Services) func(ctx context.Context, t *asynq.Task) error {
 	return func(ctx context.Context, t *asynq.Task) error {
-		var p jobqueue.WorkflowRemindPayload
-		if err := json.Unmarshal(t.Payload(), &p); err != nil {
-			log.Printf("Periodic workflow remind check")
+		if c == nil || c.WorkflowService == nil {
+			log.Printf("Workflow automation skipped: service unavailable")
 			return nil
 		}
-		log.Printf("Workflow remind: instance=%d step=%d level=%d", p.InstanceID, p.StepID, p.Level)
+		rep := c.WorkflowService.RunAutomation()
+		if rep.Repaired+rep.Reminders+rep.Escalations > 0 {
+			log.Printf("Workflow automation: repaired=%d reminders=%d escalations=%d", rep.Repaired, rep.Reminders, rep.Escalations)
+		}
 		return nil
+	}
+}
+
+func envBytes(key string, def int64) int64 {
+	if n, err := strconv.ParseInt(strings.TrimSpace(os.Getenv(key)), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return def
+}
+
+func objectLargerThan(ctx context.Context, client *minio.Client, bucket, object string, limit int64) bool {
+	info, err := client.StatObject(ctx, bucket, object, minio.StatObjectOptions{})
+	return err == nil && info.Size > limit
+}
+
+func handleAutomationRun(c *Services) func(ctx context.Context, t *asynq.Task) error {
+	return func(ctx context.Context, t *asynq.Task) error {
+		var p jobqueue.SearchIndexPayload
+		if err := json.Unmarshal(t.Payload(), &p); err != nil {
+			return nil // charge illisible : inutile de rejouer
+		}
+		if c == nil || c.AutomationService == nil {
+			return nil
+		}
+		// ErrAutomationScanPending fait rejouer la tâche avec le recul d'asynq.
+		return c.AutomationService.Evaluate(ctx, p.DocumentID)
 	}
 }

@@ -73,13 +73,6 @@ export async function resendCredentials(
   return res.data.data;
 }
 
-export async function syncPydio(id: number): Promise<AdminUserActionResult> {
-  const res = await api.post<{ success: boolean; data: AdminUserActionResult }>(
-    `/api/admin/users/${id}/sync-pydio`,
-  );
-  return res.data.data;
-}
-
 export async function deleteUser(id: number): Promise<void> {
   await api.delete(`/api/admin/users/${id}`);
 }

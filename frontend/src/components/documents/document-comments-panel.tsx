@@ -1,7 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowBendUpLeft, PaperPlaneTilt, Trash, X } from "@phosphor-icons/react";
+import {
+  ArrowBendUpLeft,
+  Lock,
+  PaperPlaneTilt,
+  ShareNetwork,
+  Trash,
+  X,
+} from "@phosphor-icons/react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { PagePanel } from "@/components/layout/page-panel";
@@ -58,18 +66,40 @@ type DocumentCommentsPanelProps = {
   docId: number;
   comments: DocumentComment[];
   onChanged: () => Promise<void> | void;
+  /** L'utilisateur a le droit d'écrire (partage « Commenter », approbateur, propriétaire…). */
+  canComment?: boolean;
+  /** Nombre d'autres personnes avec qui le document est partagé. */
+  sharedWith?: number;
+  /** Ouvre le panneau de partage. */
+  onShare?: () => void;
+};
+
+const DECISION_BADGE: Record<
+  string,
+  { label: string; tone: "success" | "danger" | "warning"; bar: string }
+> = {
+  approve: { label: "Approbation", tone: "success", bar: "border-l-success" },
+  reject: { label: "Rejet", tone: "danger", bar: "border-l-destructive" },
+  return: { label: "Renvoi pour correction", tone: "warning", bar: "border-l-warning" },
 };
 
 export function DocumentCommentsPanel({
   docId,
   comments,
   onChanged,
+  canComment = true,
+  sharedWith = 0,
+  onShare,
 }: DocumentCommentsPanelProps) {
   const user = useAuthStore((s) => s.user);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<DocumentComment | null>(null);
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [noteMode, setNoteMode] = useState(false);
+  // Seul(e) avec ce document : la discussion n'a pas encore de raison d'être.
+  const alone = sharedWith === 0 && comments.length === 0;
+  const showComposer = canComment && (!alone || noteMode);
 
   const threads = useMemo(() => buildThreads(comments), [comments]);
   const canSubmit = text.trim().length > 0 && !sending;
@@ -111,7 +141,7 @@ export function DocumentCommentsPanel({
   };
 
   const canDelete = (c: DocumentComment) =>
-    !!user && (user.id === c.author_id || user.role === "admin");
+    !c.kind && !!user && (user.id === c.author_id || user.role === "admin");
 
   return (
     <PagePanel
@@ -124,6 +154,36 @@ export function DocumentCommentsPanel({
       }
     >
       <div className="space-y-4">
+        {alone && canComment && !noteMode && (
+          <div className="rounded-lg border border-dashed border-border/70 bg-muted/30 px-4 py-5 text-center">
+            <p className="text-sm font-medium text-foreground">
+              Vous êtes seul(e) à voir ce document
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              La discussion sert à échanger avec d&apos;autres personnes : partagez le
+              document avec un collègue (droit « Commenter ») ou invitez-le à
+              co-éditer.
+            </p>
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {onShare && (
+                <Button size="sm" className="gap-1.5" onClick={onShare}>
+                  <ShareNetwork className="h-4 w-4" /> Partager pour discuter
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setNoteMode(true)}>
+                Écrire une note pour moi
+              </Button>
+            </div>
+          </div>
+        )}
+        {!canComment && (
+          <p className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            Vous pouvez lire la discussion mais pas y écrire : le droit « Commenter »
+            ne vous a pas été accordé.
+          </p>
+        )}
+        {showComposer && (
         <div className="space-y-2">
           {replyTo && (
             <div className="flex items-start justify-between gap-2 rounded-lg border border-border/60 bg-muted/50 px-2.5 py-2 text-xs">
@@ -181,13 +241,16 @@ export function DocumentCommentsPanel({
             </Button>
           </div>
         </div>
+        )}
 
         <ul className="max-h-[min(28rem,50vh)] space-y-3 overflow-y-auto overscroll-contain pr-0.5">
           {threads.length === 0 ? (
-            <li className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground">
-              Aucun commentaire. Posez une question ou notez une décision liée
-              à ce document.
-            </li>
+            alone && !noteMode ? null : (
+              <li className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground">
+                Aucun commentaire. Posez une question ou notez une décision liée
+                à ce document.
+              </li>
+            )
           ) : (
             threads.map(({ root, replies }) => (
               <li key={root.id} className="space-y-2">
@@ -195,6 +258,7 @@ export function DocumentCommentsPanel({
                   comment={root}
                   canDelete={canDelete(root)}
                   deleting={deletingId === root.id}
+                  canReply={canComment}
                   onReply={() => setReplyTo(root)}
                   onDelete={() => void handleDelete(root)}
                 />
@@ -207,6 +271,7 @@ export function DocumentCommentsPanel({
                           nested
                           canDelete={canDelete(r)}
                           deleting={deletingId === r.id}
+                          canReply={canComment}
                           onReply={() => setReplyTo(root)}
                           onDelete={() => void handleDelete(r)}
                         />
@@ -228,6 +293,7 @@ function CommentItem({
   nested = false,
   canDelete,
   deleting,
+  canReply = true,
   onReply,
   onDelete,
 }: {
@@ -235,15 +301,18 @@ function CommentItem({
   nested?: boolean;
   canDelete: boolean;
   deleting: boolean;
+  canReply?: boolean;
   onReply: () => void;
   onDelete: () => void;
 }) {
+  const decision = comment.kind ? DECISION_BADGE[comment.kind] : undefined;
   return (
     <article
       className={
-        nested
+        (nested
           ? "rounded-md bg-muted/30 px-2.5 py-2"
-          : "rounded-lg border border-border/50 bg-muted/40 px-3 py-2.5"
+          : "rounded-lg border border-border/50 bg-muted/40 px-3 py-2.5") +
+        (decision ? ` border-l-4 ${decision.bar}` : "")
       }
     >
       <div className="flex gap-2.5">
@@ -258,6 +327,7 @@ function CommentItem({
             <span className="truncate text-sm font-medium text-foreground">
               {authorLabel(comment)}
             </span>
+            {decision && <Badge tone={decision.tone}>{decision.label}</Badge>}
             <time
               className="text-[11px] text-muted-foreground"
               dateTime={comment.created_at}
@@ -270,16 +340,18 @@ function CommentItem({
             {comment.content}
           </p>
           <div className="mt-1.5 flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 px-2 text-xs text-muted-foreground"
-              onClick={onReply}
-            >
-              <ArrowBendUpLeft className="h-3.5 w-3.5" />
-              Répondre
-            </Button>
+            {canReply && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                onClick={onReply}
+              >
+                <ArrowBendUpLeft className="h-3.5 w-3.5" />
+                Répondre
+              </Button>
+            )}
             {canDelete && (
               <Button
                 type="button"

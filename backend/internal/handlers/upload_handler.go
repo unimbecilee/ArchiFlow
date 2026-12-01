@@ -27,16 +27,19 @@ func (h *UploadHandler) InitSession(c echo.Context) error {
 		return err
 	}
 	resp, err := h.svc.InitSession(c.Request().Context(), services.InitUploadInput{
-		UserID:      uid,
-		IsAdmin:     isAdminFromContext(c),
-		FileName:    req.FileName,
-		FileSize:    req.FileSize,
-		ContentType: req.ContentType,
-		FileSHA256:  req.FileSHA256,
-		FolderID:    req.FolderID,
-		Title:       req.Title,
-		Description: req.Description,
-		Category:    req.Category,
+		UserID:           uid,
+		IsAdmin:          isAdminFromContext(c),
+		Role:             roleFromContext(c),
+		TargetDocumentID: req.DocumentID,
+		FileName:         req.FileName,
+		FileSize:         req.FileSize,
+		ContentType:      req.ContentType,
+		ResumeSessionID:  req.ResumeSessionID,
+		FileSHA256:       req.FileSHA256,
+		FolderID:         req.FolderID,
+		Title:            req.Title,
+		Description:      req.Description,
+		Category:         req.Category,
 	})
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": err.Error()})
@@ -93,7 +96,7 @@ func (h *UploadHandler) Complete(c echo.Context) error {
 	if err := bindJSONStrict(c, &req); err != nil {
 		return err
 	}
-	resp, err := h.svc.Complete(c.Request().Context(), sessionID, uid, req.Parts)
+	resp, err := h.svc.Complete(c.Request().Context(), sessionID, uid, roleFromContext(c), req.Parts)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}

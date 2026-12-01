@@ -1,13 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ShareNetwork,
   ArrowsClockwise,
   FileText,
-  Eye,
 } from "@phosphor-icons/react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { PageFrame } from "@/components/layout/page-frame";
 import { PageHeader } from "@/components/layout/page-header";
@@ -15,7 +13,8 @@ import { PagePanel } from "@/components/layout/page-panel";
 import { ListSkeleton } from "@/components/layout/list-skeleton";
 import { ErrorBanner } from "@/components/layout/error-banner";
 import { EmptyState } from "@/components/layout/empty-state";
-import { CrudDataView, type CrudRowAction } from "@/components/crud";
+import { CrudDataView } from "@/components/crud";
+import { DocumentActionsMenu } from "@/components/documents/document-actions-menu";
 import type { SharedDocument } from "@/types/collaboration";
 import type { Document } from "@/types/documents";
 import { sharedDocumentForPreview } from "@/lib/document-quick-preview";
@@ -24,7 +23,6 @@ import { useNotifications } from "@/context/notification-context";
 import { getSharedWithMe } from "@/services/collaboration.service";
 
 export default function DocumentsPartagesPage() {
-  const router = useRouter();
   const { unreadShares } = useNotifications();
   const [previewDoc, setPreviewDoc] = useState<Document | null>(null);
   const [docs, setDocs] = useState<SharedDocument[]>([]);
@@ -32,7 +30,6 @@ export default function DocumentsPartagesPage() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       setDocs(await getSharedWithMe());
@@ -46,18 +43,6 @@ export default function DocumentsPartagesPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  const rowActions = useMemo<CrudRowAction<SharedDocument>[]>(
-    () => [
-      {
-        id: "open",
-        label: "Ouvrir",
-        icon: <Eye className="h-4 w-4" />,
-        onClick: (doc) => router.push(`/documents/${doc.id}`),
-      },
-    ],
-    [router],
-  );
 
   return (
     <PageFrame>
@@ -106,7 +91,16 @@ export default function DocumentsPartagesPage() {
             items={docs}
             getItemId={(d) => d.id}
             storageKey="archiflow-shared-view"
-            rowActions={rowActions}
+            renderRowActions={(doc) => (
+              <DocumentActionsMenu
+                doc={sharedDocumentForPreview(doc)}
+                sharedPermissions={doc.permissions}
+                onChanged={load}
+                onPreview={() =>
+                  setPreviewDoc(sharedDocumentForPreview(doc))
+                }
+              />
+            )}
             selectable={false}
             onRowClick={(doc) => setPreviewDoc(sharedDocumentForPreview(doc))}
             columns={[

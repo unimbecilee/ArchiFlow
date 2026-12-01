@@ -57,7 +57,7 @@ export function MfaSettings() {
             try {
               const data = await enrollMfa();
               setSecret(data.secret);
-              setQr(data.qr_code_url);
+              setQr(data.qr_image);
             } catch {
               toast.error("Impossible de démarrer l’enrôlement");
             } finally {
@@ -82,7 +82,7 @@ export function MfaSettings() {
             <img
               alt="QR code TOTP"
               className="h-40 w-40 rounded-md border border-border bg-white"
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(qr)}`}
+              src={qr}
             />
           )}
           <div className="flex flex-col gap-1.5">

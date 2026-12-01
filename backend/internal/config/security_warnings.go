@@ -9,17 +9,8 @@ import (
 // SecurityWarnings returns non-fatal security notices for logs (dev/staging).
 func SecurityWarnings() []string {
 	var out []string
-	if PydioDevInsecure() {
-		out = append(out, "PYDIO_DEV_INSECURE=1: /api/v1/* Pydio bridge UNAUTHENTICATED — never expose to internet")
-	}
 	if weakSecret(os.Getenv("JWT_SECRET")) {
 		out = append(out, "JWT_SECRET is weak or default — change before any shared/staging deploy")
-	}
-	if token := strings.TrimSpace(os.Getenv("PYDIO_API_TOKEN")); token == "" {
-		out = append(out, "PYDIO_API_TOKEN is empty — set strong token if Cells integration enabled")
-	}
-	if wh := strings.TrimSpace(os.Getenv("PYDIO_WEBHOOK_SECRET")); wh == "" {
-		out = append(out, "PYDIO_WEBHOOK_SECRET is empty")
 	}
 	if isDefaultMinioCreds() {
 		out = append(out, "MinIO credentials missing or still using weak defaults")
@@ -90,17 +81,6 @@ func validateOfficeProduction() error {
 	}
 	if secret == strings.TrimSpace(os.Getenv("JWT_SECRET")) {
 		return fmt.Errorf("OFFICE_FILE_TOKEN_SECRET must differ from JWT_SECRET in production")
-	}
-	return nil
-}
-
-func validatePydioWebhookProduction() error {
-	if !IsProduction() {
-		return nil
-	}
-	wh := strings.TrimSpace(os.Getenv("PYDIO_WEBHOOK_SECRET"))
-	if wh == "" || weakSecret(wh) {
-		return fmt.Errorf("set a strong PYDIO_WEBHOOK_SECRET in production")
 	}
 	return nil
 }

@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -120,11 +119,6 @@ func (r *DocumentRepository) HardDelete(id uint, ownerID uint, admin bool) error
 		// Références optionnelles : on détache plutôt que supprimer l'historique.
 		_ = tx.Exec(`UPDATE sftp_ingest_events SET document_id = NULL WHERE document_id = ?`, id).Error
 		_ = tx.Exec(`UPDATE upload_sessions SET document_id = NULL WHERE document_id = ?`, id).Error
-		_ = tx.Exec(`UPDATE pydio_document_sync SET archiflow_document_id = NULL WHERE archiflow_document_id = ?`, id).Error
-		_ = tx.Exec(
-			`UPDATE pydio_archive_requests SET document_id = '' WHERE document_id = ?`,
-			fmt.Sprintf("%d", id),
-		).Error
 
 		res := tx.Delete(&d)
 		if res.Error != nil {
@@ -280,41 +274,6 @@ func (r *DocumentRepository) CountTrash(ownerID uint, admin bool) (int64, error)
 	return n, q.Count(&n).Error
 }
 
-func (r *DocumentRepository) UpsertPydioSync(row *models.PydioDocumentSync) error {
-	var existing models.PydioDocumentSync
-	err := r.db.Where("pydio_node_id = ?", row.PydioNodeID).First(&existing).Error
-	if err == gorm.ErrRecordNotFound {
-		return r.db.Create(row).Error
-	}
-	if err != nil {
-		return err
-	}
-	row.ID = existing.ID
-	return r.db.Save(row).Error
-}
-
-func (r *DocumentRepository) DeletePydioSyncByNodeID(nodeID string) error {
-	return r.db.Where("pydio_node_id = ?", nodeID).Delete(&models.PydioDocumentSync{}).Error
-}
-
-func (r *DocumentRepository) ListPydioSync(limit int) ([]models.PydioDocumentSync, error) {
-	var rows []models.PydioDocumentSync
-	q := r.db.Order("updated_at DESC")
-	if limit > 0 {
-		q = q.Limit(limit)
-	}
-	return rows, q.Find(&rows).Error
-}
-
-func (r *DocumentRepository) LinkPydioSync(nodeID string, documentID uint) error {
-	return r.db.Model(&models.PydioDocumentSync{}).
-		Where("pydio_node_id = ?", nodeID).
-		Updates(map[string]any{
-			"archiflow_document_id": documentID,
-			"sync_status":           "synced",
-		}).Error
-}
-
 // SumSizeByOwner returns total bytes stored for a user (non-deleted documents).
 func (r *DocumentRepository) SumSizeByOwner(ownerID uint) (int64, error) {
 	var total int64
@@ -459,4 +418,33 @@ func (r *DocumentRepository) SearchCursor(ownerID uint, admin bool, query string
 		nextCursor = &Cursor{CreatedAt: last.UpdatedAt.UTC().Format(time.RFC3339Nano), ID: last.ID}
 	}
 	return rows, nextCursor, nil
+}
+
+// ObjectKeys liste les objets (document et versions) stockés dans un bucket.
+func (r *DocumentRepository) ObjectKeys(documentID uint, bucket string) ([]string, error) {
+	var keys []string
+	err := r.db.Raw(`SELECT minio_object_name FROM documents WHERE id = ? AND minio_bucket = ? AND minio_object_name <> ''
+		UNION SELECT minio_object_name FROM document_versions WHERE document_id = ? AND minio_bucket = ? AND minio_object_name <> ''`,
+		documentID, bucket, documentID, bucket).Scan(&keys).Error
+	return keys, err
+}
+
+// ObjectReferenced indique si un document ou une version utilise encore l'objet.
+func (r *DocumentRepository) ObjectReferenced(bucket, key string) (bool, error) {
+	var n int64
+	err := r.db.Raw(`SELECT (SELECT COUNT(*) FROM documents WHERE minio_bucket = ? AND minio_object_name = ?)
+		+ (SELECT COUNT(*) FROM document_versions WHERE minio_bucket = ? AND minio_object_name = ?)`,
+		bucket, key, bucket, key).Scan(&n).Error
+	return n > 0, err
+}
+
+// CountProtectedInFolders compte les documents qu'une suppression de dossier ne doit pas emporter
+// (en cours de validation ou sous conservation légale).
+func (r *DocumentRepository) CountProtectedInFolders(folderIDs []uint) (int64, error) {
+	var n int64
+	err := r.db.Model(&models.Document{}).
+		Where("folder_id IN ? AND is_deleted = ?", folderIDs, false).
+		Where("status = ? OR id IN (SELECT document_id FROM legal_holds WHERE released_at IS NULL)", models.DocumentStatusValidation).
+		Count(&n).Error
+	return n, err
 }

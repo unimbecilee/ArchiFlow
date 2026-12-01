@@ -11,7 +11,6 @@ export interface User {
   sftp_mode?: "none" | "drop" | "inbox" | "full";
   is_active: boolean;
   must_change_password?: boolean;
-  pydio_linked?: boolean;
   last_login_at?: string;
   created_at: string;
   capabilities?: {

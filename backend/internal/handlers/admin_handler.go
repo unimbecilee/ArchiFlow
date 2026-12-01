@@ -47,7 +47,6 @@ func (h *AdminHandler) ListUsers(c echo.Context) error {
 			AvatarURL:          u.AvatarURL,
 			IsActive:           u.IsActive,
 			MustChangePassword: u.MustChangePassword,
-			PydioLinked:        u.PydioPasswordEnc != "",
 			LastLoginAt:        u.LastLoginAt,
 			CreatedAt:          u.CreatedAt,
 		})
@@ -160,23 +159,6 @@ func (h *AdminHandler) ResendCredentials(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": err.Error()})
 	}
 	logAudit(h.audit, newAuditEvent(c, "admin.user_resend_credentials", "user", strconv.FormatUint(uint64(id), 10)))
-	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": resp})
-}
-
-// SyncPydio POST /api/admin/users/:id/sync-pydio
-func (h *AdminHandler) SyncPydio(c echo.Context) error {
-	if err := requireAdmin(c); err != nil {
-		return err
-	}
-	id, err := parseUintParam(c, "id")
-	if err != nil {
-		return err
-	}
-	resp, err := h.admin.SyncPydio(id)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": err.Error()})
-	}
-	logAudit(h.audit, newAuditEvent(c, "admin.user_sync_pydio", "user", strconv.FormatUint(uint64(id), 10)))
 	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": resp})
 }
 

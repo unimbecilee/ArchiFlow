@@ -8,6 +8,9 @@ import {
   XCircle,
   Prohibit,
   GitBranch,
+  ArrowUUpLeft,
+  Siren,
+  UserSwitch,
 } from "@phosphor-icons/react";
 import type { Notification } from "@/types/collaboration";
 
@@ -54,6 +57,27 @@ export function getNotificationMeta(type: string): NotificationMeta {
         Icon: GitBranch,
         accent: "text-accent-soft-foreground",
         iconBg: "bg-accent-soft text-accent-soft-foreground",
+      };
+    case "WORKFLOW_RETURNED":
+      return {
+        label: "Correction",
+        Icon: ArrowUUpLeft,
+        accent: "text-warning-soft-foreground",
+        iconBg: "bg-warning-soft text-warning-soft-foreground",
+      };
+    case "WORKFLOW_ESCALATED":
+      return {
+        label: "Retard",
+        Icon: Siren,
+        accent: "text-destructive-soft-foreground",
+        iconBg: "bg-destructive-soft text-destructive-soft-foreground",
+      };
+    case "WORKFLOW_DELEGATED":
+      return {
+        label: "Délégation",
+        Icon: UserSwitch,
+        accent: "text-info-soft-foreground",
+        iconBg: "bg-info-soft text-info-soft-foreground",
       };
     case "SHARE":
       return {

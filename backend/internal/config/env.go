@@ -26,18 +26,6 @@ func PublicRegisterAllowed() bool {
 	return IsDevelopment()
 }
 
-// PydioDevInsecure allows skipping Pydio API auth in development only (explicit opt-in).
-func PydioDevInsecure() bool {
-	if IsProduction() {
-		return false
-	}
-	return strings.TrimSpace(os.Getenv("PYDIO_DEV_INSECURE")) == "1"
-}
-
-func PydioSignatureCheckSkipped() bool {
-	return PydioDevInsecure()
-}
-
 func weakSecret(s string) bool {
 	s = strings.TrimSpace(s)
 	if len(s) < 32 {
@@ -47,7 +35,6 @@ func weakSecret(s string) bool {
 	bad := []string{
 		"change-me",
 		"your-super-secret",
-		"archiflow_pydio",
 		"minioadmin",
 	}
 	for _, b := range bad {
@@ -82,12 +69,6 @@ func ValidateSecurityForEnv() error {
 	if weakSecret(os.Getenv("JWT_REFRESH_SECRET")) {
 		return fmt.Errorf("JWT_REFRESH_SECRET must be >= 32 chars and not a default value in production")
 	}
-	if PydioDevInsecure() {
-		return fmt.Errorf("PYDIO_DEV_INSECURE must not be set in production")
-	}
-	if token := strings.TrimSpace(os.Getenv("PYDIO_API_TOKEN")); token == "" || weakSecret(token) {
-		return fmt.Errorf("set a strong PYDIO_API_TOKEN in production")
-	}
 	if isDefaultMinioCreds() {
 		return fmt.Errorf("MINIO_ACCESS_KEY and MINIO_SECRET_KEY must not use default minioadmin credentials in production")
 	}
@@ -99,9 +80,6 @@ func ValidateSecurityForEnv() error {
 	}
 	if strings.Contains(strings.ToLower(os.Getenv("DATABASE_URL")), "sslmode=disable") {
 		return fmt.Errorf("DATABASE_URL must use sslmode=require (or verify-full) in production")
-	}
-	if err := validatePydioWebhookProduction(); err != nil {
-		return err
 	}
 	if err := validateOfficeProduction(); err != nil {
 		return err

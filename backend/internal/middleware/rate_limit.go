@@ -12,6 +12,12 @@ import (
 	"golang.org/x/time/rate"
 )
 
+// isUploadRoute : routes d'import dotées de leur propre limiteur, exclues du plafond général.
+func isUploadRoute(c echo.Context) bool {
+	p := c.Path()
+	return isUploadMPUControlRoute(c) || strings.HasSuffix(p, "/documents/upload") || strings.HasSuffix(p, "/upload/sessions")
+}
+
 // isUploadMPUControlRoute matches MPU session status, presign, complete, abort (not session init).
 func isUploadMPUControlRoute(c echo.Context) bool {
 	p := c.Path()
@@ -82,35 +88,47 @@ func AuthRateLimit() echo.MiddlewareFunc {
 	})
 }
 
+// SessionRateLimit covers refresh/logout (per IP; users may share one proxy address).
+func SessionRateLimit() echo.MiddlewareFunc {
+	store := rateLimitStore(
+		envInt("SESSION_RATE_LIMIT_PER_MINUTE", 600),
+		envInt("SESSION_RATE_LIMIT_BURST", 200),
+		3*time.Minute,
+	)
+	return rateLimitMiddleware(store, func(c echo.Context) (string, error) {
+		return "session:" + c.RealIP(), nil
+	})
+}
+
+// PublicLinkRateLimit protège les liens publics contre la recherche de mot de passe (par IP et lien).
+func PublicLinkRateLimit(perMinute, burst int) echo.MiddlewareFunc {
+	store := rateLimitStore(perMinute, burst, 3*time.Minute)
+	return rateLimitMiddleware(store, func(c echo.Context) (string, error) {
+		return "public:" + c.RealIP() + ":" + c.Param("token"), nil
+	})
+}
+
 // ProtectedRateLimit applies to all authenticated API routes (per IP + user).
 func ProtectedRateLimit() echo.MiddlewareFunc {
-	perMinute := envInt("PROTECTED_RATE_LIMIT_PER_MINUTE", 120)
-	burst := envInt("PROTECTED_RATE_LIMIT_BURST", 40)
+	perMinute := envInt("PROTECTED_RATE_LIMIT_PER_MINUTE", 900)
+	burst := envInt("PROTECTED_RATE_LIMIT_BURST", 250)
 	store := rateLimitStore(perMinute, burst, 3*time.Minute)
 	return rateLimitMiddlewareWithSkipper(store, func(c echo.Context) (string, error) {
 		uid, _ := c.Get("userID").(uint)
 		return fmt.Sprintf("%s:%d", c.RealIP(), uid), nil
 	}, func(c echo.Context) bool {
-		return isUploadMPUControlRoute(c)
+		return isUploadRoute(c)
 	})
 }
 
 // UploadRateLimit stricter cap on multipart uploads (per user + IP).
 func UploadRateLimit() echo.MiddlewareFunc {
-	perMinute := envInt("UPLOAD_RATE_LIMIT_PER_MINUTE", 20)
-	store := rateLimitStore(perMinute, 5, 3*time.Minute)
+	// Un import groupé envoie des centaines de petits fichiers à la suite.
+	perMinute := envInt("UPLOAD_RATE_LIMIT_PER_MINUTE", 600)
+	store := rateLimitStore(perMinute, envInt("UPLOAD_RATE_LIMIT_BURST", 200), 3*time.Minute)
 	return rateLimitMiddleware(store, func(c echo.Context) (string, error) {
 		uid, _ := c.Get("userID").(uint)
 		return fmt.Sprintf("upload:%s:%d", c.RealIP(), uid), nil
-	})
-}
-
-// PydioAPIRateLimit limits abuse on Cells → ArchiFlow bridge (per IP).
-func PydioAPIRateLimit() echo.MiddlewareFunc {
-	perMinute := envInt("PYDIO_API_RATE_LIMIT_PER_MINUTE", 60)
-	store := rateLimitStore(perMinute, 15, 3*time.Minute)
-	return rateLimitMiddleware(store, func(c echo.Context) (string, error) {
-		return "pydio:" + c.RealIP(), nil
 	})
 }
 
@@ -125,8 +143,8 @@ func APIRateLimit() echo.MiddlewareFunc {
 
 // UploadInitRateLimit limits MPU session creation (per user + IP).
 func UploadInitRateLimit() echo.MiddlewareFunc {
-	perHour := envInt("UPLOAD_INIT_RATE_LIMIT_PER_HOUR", 200)
-	burst := envInt("UPLOAD_INIT_RATE_LIMIT_BURST", 50)
+	perHour := envInt("UPLOAD_INIT_RATE_LIMIT_PER_HOUR", 6000)
+	burst := envInt("UPLOAD_INIT_RATE_LIMIT_BURST", 600)
 	if perHour < 1 {
 		perHour = 200
 	}
@@ -146,8 +164,8 @@ func UploadInitRateLimit() echo.MiddlewareFunc {
 
 // UploadMPUControlRateLimit covers presign/status/complete/abort for large MPU uploads (per user + IP).
 func UploadMPUControlRateLimit() echo.MiddlewareFunc {
-	perHour := envInt("UPLOAD_MPU_RATE_LIMIT_PER_HOUR", 12000)
-	burst := envInt("UPLOAD_MPU_RATE_LIMIT_BURST", 500)
+	perHour := envInt("UPLOAD_MPU_RATE_LIMIT_PER_HOUR", 120000)
+	burst := envInt("UPLOAD_MPU_RATE_LIMIT_BURST", 2000)
 	if perHour < 1 {
 		perHour = 12000
 	}
@@ -162,5 +180,13 @@ func UploadMPUControlRateLimit() echo.MiddlewareFunc {
 	return rateLimitMiddleware(store, func(c echo.Context) (string, error) {
 		uid, _ := c.Get("userID").(uint)
 		return fmt.Sprintf("upload-mpu:%s:%d", c.RealIP(), uid), nil
+	})
+}
+
+// ReauthRateLimit limite les actions qui redemandent le mot de passe (signature) : par utilisateur et IP.
+func ReauthRateLimit(perMinute, burst int) echo.MiddlewareFunc {
+	store := rateLimitStore(perMinute, burst, 3*time.Minute)
+	return rateLimitMiddleware(store, func(c echo.Context) (string, error) {
+		return fmt.Sprintf("reauth:%v:%s", c.Get("userID"), c.RealIP()), nil
 	})
 }

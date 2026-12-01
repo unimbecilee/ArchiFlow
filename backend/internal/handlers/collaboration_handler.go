@@ -63,6 +63,7 @@ func (h *CollaborationHandler) Share(c echo.Context) error {
 		UserID    uint     `json:"user_id"`
 		Message   string   `json:"message"`
 		Perms     []string `json:"permissions" validate:"omitempty,dive"`
+		EditInvite bool    `json:"edit_invite"`
 	}
 	if err := bindJSONStrict(c, &body); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "corps JSON invalide"})
@@ -72,7 +73,13 @@ func (h *CollaborationHandler) Share(c echo.Context) error {
 			return c.JSON(http.StatusForbidden, map[string]any{"success": false, "error": "vous n'avez pas le droit de partager ce document"})
 		}
 	}
-	if err := h.collab.ShareDocument(docID, userID, roleFromContext(c), body.Email, body.UserID, body.Perms, body.Message); err != nil {
+	var shareErr error
+	if body.EditInvite {
+		shareErr = h.collab.InviteToEdit(docID, userID, roleFromContext(c), body.Email, body.UserID, body.Message)
+	} else {
+		shareErr = h.collab.ShareDocument(docID, userID, roleFromContext(c), body.Email, body.UserID, body.Perms, body.Message)
+	}
+	if err := shareErr; err != nil {
 		status, msg := shareErrorResponse(err)
 		return c.JSON(status, map[string]any{"success": false, "error": msg})
 	}
@@ -141,7 +148,10 @@ func (h *CollaborationHandler) ListComments(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusForbidden, map[string]any{"success": false, "error": err.Error()})
 	}
-	return c.JSON(http.StatusOK, map[string]any{"success": true, "comments": rows})
+	canComment, sharedWith := h.collab.DiscussionContext(docID, userID, roleFromContext(c))
+	return c.JSON(http.StatusOK, map[string]any{
+		"success": true, "comments": rows, "can_comment": canComment, "shared_with": sharedWith,
+	})
 }
 
 // AddComment POST /api/documents/:id/comments
@@ -358,8 +368,9 @@ func (h *CollaborationHandler) PreviewVersion(c echo.Context) error {
 		return c.JSON(status, map[string]any{"success": false, "error": err.Error()})
 	}
 	defer reader.Close()
-	c.Response().Header().Set("Content-Type", mime)
-	utils.ApplyPreviewSecurityHeaders(c.Response().Header(), mime)
+	safeMime := utils.SafeInlineContentType(mime)
+	c.Response().Header().Set("Content-Type", safeMime)
+	utils.ApplyPreviewSecurityHeaders(c.Response().Header(), safeMime)
 	if services.IsPreviewable(mime, filename) {
 		if cd := utils.ContentDispositionInline(filename); cd != "" {
 			c.Response().Header().Set("Content-Disposition", cd)
@@ -566,4 +577,42 @@ func (h *CollaborationHandler) StreamNotifications(c echo.Context) error {
 			}
 		}
 	}
+}
+
+// RestoreVersion POST /api/documents/:id/versions/:versionId/restore
+func (h *CollaborationHandler) RestoreVersion(c echo.Context) error {
+	userID, err := userIDFromContext(c)
+	if err != nil {
+		return err
+	}
+	docID, err := parseUintParam(c, "id")
+	if err != nil {
+		return err
+	}
+	versionID, err := parseUintParam(c, "versionId")
+	if err != nil {
+		return err
+	}
+	if err := h.ensurePolicy(c, docID, services.ActionWrite); err != nil {
+		return err
+	}
+	ver, err := h.collab.RestoreVersion(c.Request().Context(), docID, versionID, userID, roleFromContext(c))
+	if err != nil {
+		status := http.StatusForbidden
+		switch {
+		case errors.Is(err, services.ErrVersionNotFound):
+			status = http.StatusNotFound
+		case errors.Is(err, services.ErrVersionIsCurrent), errors.Is(err, services.ErrRestoreNotAllowed):
+			status = http.StatusConflict
+		case errors.Is(err, services.ErrStorageMissing):
+			status = http.StatusNotFound
+		}
+		return c.JSON(status, map[string]any{"success": false, "error": err.Error()})
+	}
+	if h.audit != nil {
+		ev := newAuditEvent(c, "document.version_restore", "document", strconv.FormatUint(uint64(docID), 10))
+		ev.Metadata = fmt.Sprintf(`{"from_version_id":%d,"new_version":%d}`, versionID, ver.VersionNumber)
+		_ = h.audit.Log(ev)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": ver})
 }

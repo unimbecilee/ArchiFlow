@@ -34,12 +34,18 @@ func (h *MFAHandler) InitiateEnrollment(c echo.Context) error {
 		})
 	}
 
+	qrImage, err := h.mfaService.QRCodeDataURL(qrCodeURL)
+	if err != nil {
+		qrImage = "" // la clé reste saisissable à la main
+	}
+
 	return c.JSON(http.StatusOK, dto.SuccessResponse{
 		Success: true,
 		Message: "MFA enrollment initiated",
 		Data: map[string]any{
 			"secret":      secret,
 			"qr_code_url": qrCodeURL,
+			"qr_image":    qrImage,
 			"issuer":      "ArchiFlow",
 		},
 	})

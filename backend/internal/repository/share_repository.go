@@ -6,6 +6,7 @@ import (
 	"archiflow/backend/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ShareRepository struct {
@@ -78,4 +79,91 @@ func (r *ShareRepository) CountUploadsForRequest(ctx context.Context, requestID 
 
 func (r *ShareRepository) CreateFileRequestUpload(ctx context.Context, upload *models.FileRequestUpload) error {
 	return r.db.WithContext(ctx).Create(upload).Error
+}
+
+// CountDownload incrémente le compteur si la limite n'est pas atteinte.
+func (r *ShareRepository) CountDownload(ctx context.Context, id uint) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&models.ExternalShare{}).
+		Where("id = ? AND (max_downloads = 0 OR download_count < max_downloads)", id).
+		UpdateColumn("download_count", gorm.Expr("download_count + 1"))
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *ShareRepository) ListFileRequests(ctx context.Context, ownerID uint) ([]models.FileRequest, error) {
+	var rows []models.FileRequest
+	err := r.db.WithContext(ctx).Where("owner_id = ? AND is_active = ?", ownerID, true).
+		Order("created_at DESC").Find(&rows).Error
+	return rows, err
+}
+
+func (r *ShareRepository) GetFileRequestByID(ctx context.Context, id uint) (*models.FileRequest, error) {
+	var fr models.FileRequest
+	err := r.db.WithContext(ctx).First(&fr, id).Error
+	return &fr, err
+}
+
+func (r *ShareRepository) DeactivateFileRequest(ctx context.Context, id uint) error {
+	return r.db.WithContext(ctx).Model(&models.FileRequest{}).Where("id = ?", id).Update("is_active", false).Error
+}
+
+func (r *ShareRepository) ListFileRequestUploads(ctx context.Context, requestID uint) ([]models.FileRequestUpload, error) {
+	var rows []models.FileRequestUpload
+	err := r.db.WithContext(ctx).Where("file_request_id = ?", requestID).Order("uploaded_at DESC").Find(&rows).Error
+	return rows, err
+}
+
+func (r *ShareRepository) FolderOwnedBy(ctx context.Context, folderID, ownerID uint) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&models.Folder{}).Where("id = ? AND owner_id = ?", folderID, ownerID).Count(&n).Error
+	return n == 1, err
+}
+
+func (r *ShareRepository) ObjectInUse(ctx context.Context, bucket, key string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Raw(`SELECT (SELECT COUNT(*) FROM documents WHERE minio_bucket = ? AND minio_object_name = ?)
+		+ (SELECT COUNT(*) FROM document_versions WHERE minio_bucket = ? AND minio_object_name = ?)`,
+		bucket, key, bucket, key).Scan(&n).Error
+	return n > 0, err
+}
+
+func (r *ShareRepository) SetScanStatus(ctx context.Context, documentID uint, status string) error {
+	return r.db.WithContext(ctx).Model(&models.Document{}).Where("id = ?", documentID).Update("scan_status", status).Error
+}
+
+// RecordDeposit crée document et trace sous verrou de la demande. Renvoie la trace existante si le
+// fichier est déjà enregistré ; laisse upload.ID à zéro si la demande est complète.
+func (r *ShareRepository) RecordDeposit(ctx context.Context, fr *models.FileRequest, doc *models.Document, upload *models.FileRequestUpload) (*models.FileRequestUpload, error) {
+	var existing *models.FileRequestUpload
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked models.FileRequest
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, fr.ID).Error; err != nil {
+			return err
+		}
+		var previous models.Document
+		if err := tx.Where("minio_bucket = ? AND minio_object_name = ?", doc.MinioBucket, doc.MinioObjectName).
+			Limit(1).Find(&previous).Error; err != nil {
+			return err
+		}
+		if previous.ID != 0 {
+			var row models.FileRequestUpload
+			if err := tx.Where("document_id = ?", previous.ID).First(&row).Error; err != nil {
+				return err
+			}
+			existing = &row
+			return nil
+		}
+		var count int64
+		if err := tx.Model(&models.FileRequestUpload{}).Where("file_request_id = ?", fr.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if int(count) >= locked.MaxFiles {
+			return nil
+		}
+		if err := tx.Create(doc).Error; err != nil {
+			return err
+		}
+		upload.DocumentID = &doc.ID
+		return tx.Create(upload).Error
+	})
+	return existing, err
 }

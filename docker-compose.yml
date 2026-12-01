@@ -16,6 +16,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    # redémarre seul après un reboot de la machine (sinon backend et worker bouclent)
+    restart: unless-stopped
     networks:
       - archiflow
     command: postgres -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all
@@ -49,6 +51,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # redémarre seul après un reboot de la machine (sinon backend et worker bouclent)
+    restart: unless-stopped
     networks:
       - archiflow
 
@@ -73,6 +77,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    # redémarre seul après un reboot de la machine (sinon backend et worker bouclent)
+    restart: unless-stopped
     networks:
       - archiflow
 
@@ -177,7 +183,6 @@ services:
       SFTPGO_INTERNAL_URL: "${SFTPGO_INTERNAL_URL:-http://sftpgo:8080}"
       SFTPGO_PUBLIC_URL: "${SFTPGO_PUBLIC_URL:-http://localhost:8088}"
       UPLOAD_SFTPGO_MAX_BYTES: "${UPLOAD_SFTPGO_MAX_BYTES:-0}"
-      PYDIO_INTEGRATION_ENABLED: "${PYDIO_INTEGRATION_ENABLED:-false}"
     mem_limit: 512m
     ports:
       - "127.0.0.1:5010:5000"  # localhost only — Next proxy reaches backend on Docker network
@@ -185,7 +190,7 @@ services:
       postgres:
         condition: service_healthy
       pgbouncer:
-        condition: service_started
+        condition: service_healthy
       minio:
         condition: service_healthy
       redis:
@@ -247,7 +252,7 @@ services:
       postgres:
         condition: service_healthy
       pgbouncer:
-        condition: service_started
+        condition: service_healthy
       minio:
         condition: service_healthy
       clamav:
@@ -261,28 +266,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 40s
-    networks:
-      - archiflow
-
-  cells_db:
-    image: mysql:8
-    container_name: archiflow-cells-db
-    profiles: ["cells"]
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: P@ssw0rd
-      MYSQL_DATABASE: archiflow_cells
-      MYSQL_USER: pydio
-      MYSQL_PASSWORD: P@ssw0rd
-    command: [mysqld, --character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-pP@ssw0rd"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    volumes:
-      - cells_db_data:/var/lib/mysql
     networks:
       - archiflow
 
@@ -305,7 +288,7 @@ services:
     profiles: ["office"]
     environment:
       domain: backend|host.docker.internal|localhost
-      extra_params: --o:ssl.enable=false --o:ssl.termination=false
+      extra_params: --o:ssl.enable=false --o:ssl.termination=false --o:net.frame_ancestors=http://localhost:3000 --o:home_mode.enable=true --o:per_document.background_autosave=false --o:per_document.background_manualsave=false
       username: admin
       password: ${COLLABORA_ADMIN_PASSWORD:-collabora}
     ports:
@@ -315,47 +298,6 @@ services:
       - archiflow
     cap_add:
       - MKNOD
-
-  # Pydio Cells : profil opt-in. Le dossier de build ./pydio_cells (dépôt vendored)
-  # doit être présent ; sinon fournir CELLS_* via l'image officielle avant d'activer.
-  cells:
-    build:
-      context: ./pydio_cells
-      dockerfile: cells.dockerfile
-    container_name: archiflow-cells
-    profiles: ["cells"]
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:4001:8080"
-    env_file:
-      - ./pydio_cells/.env
-    environment:
-      CELLS_WORKING_DIR: /var/cells
-      CELLS_ARCHIVE_API_BASE_URL: http://localhost:5010
-      CELLS_SESSION_EXPIRED_REDIRECT_URL: http://localhost:3000/login
-      CELLS_SITE_EXTERNAL: http://localhost:4001
-      CELLS_SUPERVISION_CONSOLE_URL: http://localhost:3000/
-      CELLS_CUSTOM_SIDEBAR_BUTTON_URL: http://localhost:3000/
-      DB_HOST: cells_db
-      DB_PORT: "3306"
-      DB_NAME: archiflow_cells
-      DB_USER: pydio
-      DB_PASSWORD: P@ssw0rd
-    depends_on:
-      cells_db:
-        condition: service_healthy
-      minio:
-        condition: service_started
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
-      interval: 15s
-      timeout: 5s
-      retries: 12
-      start_period: 90s
-    volumes:
-      - cells_data:/var/cells
-    networks:
-      - archiflow
 
   sftpgo:
     image: drakkan/sftpgo:v2.6.2-alpine
@@ -419,8 +361,6 @@ volumes:
   clamav_data:
   ocrmypdf_data:
   meili_data:
-  cells_db_data:
-  cells_data:
   sftpgo_data:
 
 networks:

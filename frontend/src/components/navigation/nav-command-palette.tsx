@@ -19,7 +19,6 @@ import {
   type NavMenuEntry,
 } from "@/lib/menu-access";
 import { searchDocuments } from "@/services/documents.service";
-import { fetchPydioConfig } from "@/lib/integrations";
 import type { Document } from "@/types/documents";
 import { cn } from "@/lib/utils";
 
@@ -75,21 +74,10 @@ export function NavCommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const searchGen = useRef(0);
 
-  const [cellsEnabled, setCellsEnabled] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    void fetchPydioConfig().then((cfg) => {
-      if (!cancelled) setCellsEnabled(!!cfg?.enabled || !!cfg?.sso_enabled);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const navEntries = useMemo(() => {
-    const ctx = buildMenuAccessContext(user, cellsEnabled);
+    const ctx = buildMenuAccessContext(user);
     return filterNavMenuEntries(listNavMenuEntries(ctx), query);
-  }, [user, query, cellsEnabled]);
+  }, [user, query]);
 
   useEffect(() => {
     if (open) {

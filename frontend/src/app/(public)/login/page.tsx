@@ -119,7 +119,15 @@ export default function LoginPage() {
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="password">Mot de passe</Label>
+              <div className="flex items-baseline justify-between gap-2">
+                <Label htmlFor="password">Mot de passe</Label>
+                <Link
+                  href="/mot-de-passe-oublie"
+                  className="text-xs text-primary hover:underline"
+                >
+                  Mot de passe oublié ?
+                </Link>
+              </div>
               <Input
                 id="password"
                 type="password"
@@ -134,10 +142,9 @@ export default function LoginPage() {
           </>
         ) : (
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="mfaCode">Code TOTP</Label>
+            <Label htmlFor="mfaCode">Code à 6 chiffres ou code de secours</Label>
             <Input
               id="mfaCode"
-              inputMode="numeric"
               autoComplete="one-time-code"
               placeholder="123456"
               value={mfaCode}

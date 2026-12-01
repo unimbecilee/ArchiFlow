@@ -7,7 +7,9 @@ import {
   FolderOpen,
   GearSix,
   GitBranch,
+  Lightning,
   ListBullets,
+  LinkSimple,
   LockKey,
   MagnifyingGlass,
   ShareNetwork,
@@ -17,9 +19,8 @@ import {
   Trash,
   TreeStructure,
   UploadSimple,
-  UsersThree,
+  UserSwitch,
 } from "@phosphor-icons/react";
-import { COLLABORATION_MENU_LABEL } from "@/lib/branding";
 
 export type MenuItem = {
   title: string;
@@ -28,8 +29,6 @@ export type MenuItem = {
   external?: boolean;
   adminOnly?: boolean;
   requiresWrite?: boolean;
-  /** Masqué tant que l'intégration Pydio/Cells n'est pas activée. */
-  requiresCells?: boolean;
 };
 
 export type MenuSection = {
@@ -44,6 +43,12 @@ export const MENU_ARCHIFLOW: MenuSection[] = [
       { title: "Tableau de bord", path: "/", icon: SquaresFour },
       { title: "Mes documents", path: "/mes-documents", icon: FolderOpen },
       { title: "Partages", path: "/documents-partages", icon: ShareNetwork },
+      {
+        title: "Liens externes",
+        path: "/liens-externes",
+        icon: LinkSimple,
+        requiresWrite: true,
+      },
       { title: "Récents", path: "/documents-recents", icon: Clock },
       { title: "Favoris", path: "/favoris", icon: Star },
       { title: "Recherche", path: "/recherche", icon: MagnifyingGlass },
@@ -55,12 +60,6 @@ export const MENU_ARCHIFLOW: MenuSection[] = [
         requiresWrite: true,
       },
       { title: "Notifications", path: "/notifications", icon: Bell },
-      {
-        title: COLLABORATION_MENU_LABEL,
-        path: "/ged/cells",
-        icon: UsersThree,
-        requiresCells: true,
-      },
     ],
   },
   {
@@ -74,6 +73,7 @@ export const MENU_ARCHIFLOW: MenuSection[] = [
       },
       { title: "En cours", path: "/workflows/en-cours", icon: ListBullets },
       { title: "Terminés", path: "/workflows/termines", icon: Archive },
+      { title: "Délégations", path: "/workflows/delegations", icon: UserSwitch },
     ],
   },
   {
@@ -89,6 +89,12 @@ export const MENU_ARCHIFLOW: MenuSection[] = [
         title: "Flux de validation",
         path: "/admin/workflows",
         icon: TreeStructure,
+        adminOnly: true,
+      },
+      {
+        title: "Automatisations",
+        path: "/admin/automatisations",
+        icon: Lightning,
         adminOnly: true,
       },
       {

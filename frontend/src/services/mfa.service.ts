@@ -10,11 +10,11 @@ export async function getMfaStatus(): Promise<boolean> {
 
 export async function enrollMfa(): Promise<{
   secret: string;
-  qr_code_url: string;
+  qr_image: string;
 }> {
   const res = await api.post<{
     success: boolean;
-    data: { secret: string; qr_code_url: string };
+    data: { secret: string; qr_image: string };
   }>("/api/mfa/enroll");
   return res.data.data;
 }

@@ -32,7 +32,7 @@ export function uploadRouteHeadline(stats: UploadQueueStats): string {
     return "Chemin prioritaire : navigateur → SFTPGo → MinIO";
   }
   if (stats.mpuCount > 0 && stats.httpCount > 0) {
-    return "Fichiers ≤ 20 Mo en HTTP · au-delà en reprise (MPU)";
+    return `Fichiers ≤ ${MAX_IMPORT_FILE_BYTES / (1024 * 1024)} Mo en HTTP · au-delà en reprise (MPU)`;
   }
   if (stats.mpuCount > 0) return "Upload reprise multipart (MPU)";
   return "Upload HTTP direct (API ArchiFlow)";
@@ -56,7 +56,7 @@ export function uploadRouteDetail(stats: UploadQueueStats): string {
   }
   if (stats.mpuCount > 0) {
     parts.push(
-      `${stats.mpuCount} fichier(s) > 20 Mo : reprise avec parts paralleles.`,
+      `${stats.mpuCount} fichier(s) > ${MAX_IMPORT_FILE_BYTES / (1024 * 1024)} Mo : envoi direct au stockage, parts paralleles et reprise.`,
     );
   }
   return parts.join(" ");

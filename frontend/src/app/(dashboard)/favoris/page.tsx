@@ -25,7 +25,7 @@ export default function FavorisPage() {
   } = useDocumentListPage({
     loadFn: getFavorites,
   });
-  const { rowActions, bulkActions } = useFavoriteDocumentActions(load);
+  const { bulkActions } = useFavoriteDocumentActions(load);
 
   return (
     <PageFrame>
@@ -61,7 +61,7 @@ export default function FavorisPage() {
             documents={docs}
             emptyMessage="Aucun favori"
             emptyDescription="Marquez un document depuis sa fiche pour le retrouver ici."
-            rowActions={rowActions}
+            onChanged={load}
             bulkActions={bulkActions}
             storageKey="archiflow-favorites-view"
             onQuickPreview={setPreviewDoc}

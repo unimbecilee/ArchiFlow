@@ -5,7 +5,9 @@ import (
 	"os"
 
 	"archiflow/backend/internal/config"
+	"archiflow/backend/internal/jobqueue"
 	"archiflow/backend/internal/jobworker"
+	"archiflow/backend/internal/realtime"
 	"archiflow/backend/internal/repository"
 	"archiflow/backend/internal/services"
 
@@ -45,6 +47,14 @@ func main() {
 		log.Fatal("minio client:", err)
 	}
 
+	// Le worker publie aussi des tâches (e-mails des rappels, retrait de l'index).
+	if queue, qerr := jobqueue.NewClient(redisURL); qerr != nil {
+		log.Printf("job queue unavailable in worker: %v", qerr)
+	} else {
+		jobqueue.SetGlobalClient(queue)
+		defer queue.Close()
+	}
+
 	emailService := services.NewEmailService()
 	documentRepo := repository.NewDocumentRepository(db)
 	folderRepo := repository.NewFolderRepository(db)
@@ -52,14 +62,30 @@ func main() {
 	searchService := services.NewSearchService(documentRepo)
 	documentService.SetSearch(searchService)
 
+	// Moteur de workflow : mêmes dépendances que l'API ; les notifications temps réel passent par Redis.
+	userRepo := repository.NewUserRepository(db)
+	collabRepo := repository.NewCollaborationRepository(db)
+	workflowRepo := repository.NewWorkflowRepository(db)
+	rtBroker, closeBroker, brokerErr := realtime.NewBroker(realtime.NewHub(), os.Getenv("REDIS_URL"))
+	if brokerErr != nil {
+		log.Printf("realtime broker unavailable (in-memory only): %v", brokerErr)
+	}
+	defer closeBroker()
+	notificationService := services.NewNotificationService(collabRepo, emailService, userRepo, services.NewNotificationRealtime(collabRepo, rtBroker))
+	workflowService := services.NewWorkflowService(workflowRepo, documentRepo, collabRepo, userRepo, notificationService,
+		services.NewWorkflowRealtime(workflowRepo, userRepo, rtBroker))
+
+	automationService := services.NewAutomationService(db, folderRepo, collabRepo, workflowService)
+
 	container := &jobworker.Services{
 		DocumentService:      documentService,
 		CollaborationService: nil,
-		NotificationService:  nil,
-		WorkflowService:      nil,
+		NotificationService:  notificationService,
+		WorkflowService:      workflowService,
 		UploadService:        nil,
 		EmailService:         emailService,
 		SearchService:        searchService,
+		AutomationService:    automationService,
 	}
 
 	worker, err := jobworker.NewWorker(redisURL, container, minioClient, clamavAddr)

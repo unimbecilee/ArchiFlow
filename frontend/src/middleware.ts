@@ -12,6 +12,25 @@ function generateNonce(): string {
   return btoa(binary);
 }
 
+/** Origine publique du stockage objet : le navigateur y envoie les parts d'upload. */
+function storageOrigins(): string {
+  const raw = (process.env.MINIO_PUBLIC_ENDPOINT || "localhost:9000").trim();
+  const secure = process.env.MINIO_PUBLIC_USE_SSL === "true";
+  const url = /^https?:\/\//.test(raw)
+    ? raw
+    : `${secure ? "https" : "http"}://${raw}`;
+  try {
+    const { protocol, host } = new URL(url);
+    const origins = [`${protocol}//${host}`];
+    if (host.startsWith("localhost:")) {
+      origins.push(`${protocol}//${host.replace("localhost", "127.0.0.1")}`);
+    }
+    return origins.join(" ");
+  } catch {
+    return "";
+  }
+}
+
 function buildCsp(nonce: string, isDev: boolean): string {
   // Office self-hébergé (profil Docker office) + SaaS OnlyOffice/Collabora.
   const officeFrameSrc = [
@@ -48,8 +67,9 @@ function buildCsp(nonce: string, isDev: boolean): string {
     styleSrcAttr,
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self' ws: wss: https: ${officeConnect}`,
-    `frame-src ${officeFrameSrc}`,
+    `connect-src 'self' ws: wss: https: ${officeConnect} ${storageOrigins()}`,
+    `frame-src ${officeFrameSrc} blob:`,
+    "media-src 'self' blob:",
     "worker-src 'self' blob:",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -88,7 +108,8 @@ export const config = {
   matcher: [
     {
       source:
-        "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|.*\\.png$|.*\\.jpg$|.*\\.svg$|.*\\.ico$).*)",
+        // /api est relayé tel quel : le middleware tronquerait les corps au-delà de 10 Mo.
+        "/((?!api/|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|.*\\.png$|.*\\.jpg$|.*\\.svg$|.*\\.ico$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

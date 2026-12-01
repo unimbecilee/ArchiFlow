@@ -52,24 +52,3 @@ type Document struct {
 func (Document) TableName() string {
 	return "documents"
 }
-
-// PydioDocumentSync lien Cells ↔ document ArchiFlow.
-type PydioDocumentSync struct {
-	ID                  uint      `gorm:"primarykey" json:"id"`
-	PydioNodeID         string    `gorm:"column:pydio_node_id;size:255;uniqueIndex;not null" json:"pydio_node_id"`
-	Name                string    `gorm:"size:500;not null" json:"name"`
-	Path                string    `gorm:"size:1000;not null" json:"path"`
-	MimeType            string    `gorm:"size:255" json:"mime_type"`
-	Size                int64     `json:"size"`
-	Workspace           string    `gorm:"size:255;default:'Common Files'" json:"workspace"`
-	Metadata            string    `gorm:"type:text" json:"metadata"`
-	ArchiflowDocumentID *uint     `gorm:"index" json:"archiflow_document_id,omitempty"`
-	SyncStatus          string    `gorm:"size:50;default:synced" json:"sync_status"`
-	LastSyncError       string    `gorm:"type:text" json:"last_sync_error,omitempty"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
-}
-
-func (PydioDocumentSync) TableName() string {
-	return "pydio_document_sync"
-}

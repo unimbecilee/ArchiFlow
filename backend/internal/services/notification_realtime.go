@@ -2,8 +2,8 @@ package services
 
 import (
 	"archiflow/backend/internal/models"
-	"archiflow/backend/internal/repository"
 	"archiflow/backend/internal/realtime"
+	"archiflow/backend/internal/repository"
 )
 
 // NotificationRealtime pousse les mises à jour vers WebSocket.

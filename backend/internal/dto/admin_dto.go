@@ -21,13 +21,12 @@ type AdminUpdateUserRequest struct {
 	IsActive  *bool   `json:"is_active"`
 }
 
-// AdminUserDetailResponse fiche admin (incl. Cells)
+// AdminUserDetailResponse fiche admin
 type AdminUserDetailResponse struct {
 	UserResponse
-	PydioUserID string `json:"pydio_user_id,omitempty"`
 }
 
-// AdminUserActionResponse resend-credentials / sync-pydio
+// AdminUserActionResponse resend-credentials
 type AdminUserActionResponse struct {
 	User      AdminUserDetailResponse `json:"user"`
 	EmailSent bool                    `json:"email_sent,omitempty"`

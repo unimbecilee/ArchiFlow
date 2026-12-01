@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DownloadSimple } from "@phosphor-icons/react";
+import { toast } from "sonner";
+import { ArrowSquareOut, ClockClockwise, DownloadSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import type { DocumentVersion } from "@/types/collaboration";
 import {
+  restoreVersion,
   versionDownloadUrl,
   versionPreviewUrl,
 } from "@/services/collaboration.service";
 import api from "@/lib/api";
+import { getApiErrorMessage } from "@/lib/api-error";
+import { useConfirm } from "@/components/feedback/confirm-provider";
+import { DocumentOfficeEditor } from "@/components/documents/document-office-editor";
+import type { Document } from "@/types/documents";
 import { fetchAuthenticated, readFetchError } from "@/lib/fetch-auth";
 import { resolvePreviewKind } from "@/lib/preview-kind";
 
@@ -23,6 +29,10 @@ type VersionSwitcherProps = {
   versions: DocumentVersion[];
   selection: VersionSelection;
   onSelect: (sel: VersionSelection) => void;
+  /** Droit de modifier : active « Modifier cette version ». */
+  canEdit?: boolean;
+  /** Appelé après la création d'une version par restauration. */
+  onRestored?: () => void;
 };
 
 export function VersionSwitcher({
@@ -32,10 +42,14 @@ export function VersionSwitcher({
   versions,
   selection,
   onSelect,
+  canEdit = false,
+  onRestored,
 }: VersionSwitcherProps) {
-  const sorted = [...versions].sort(
-    (a, b) => b.version_number - a.version_number,
-  );
+  const confirm = useConfirm();
+  // La version courante a déjà sa pastille : on ne la répète pas parmi les archives.
+  const sorted = versions
+    .filter((v) => v.version_number !== currentVersionNumber)
+    .sort((a, b) => b.version_number - a.version_number);
   const isCurrentSelected = selection.kind === "current";
 
   const handleDownload = async () => {
@@ -57,6 +71,31 @@ export function VersionSwitcher({
     a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
+  };
+
+  const handleEditVersion = async () => {
+    if (selection.kind !== "archive") return;
+    const v = selection.version;
+    const ok = await confirm({
+      title: `Modifier la version ${v.version_number}`,
+      description: `Une nouvelle version (v${currentVersionNumber + 1}) sera créée à partir du contenu de la version ${v.version_number}, puis vous pourrez la modifier. L'historique est conservé.`,
+      confirmLabel: "Créer et modifier",
+    });
+    if (!ok) return;
+    try {
+      const nv = await restoreVersion(docId, v.id);
+      toast.success(`Version v${nv.version_number} créée à partir de v${v.version_number}`, {
+        action: {
+          label: "Ouvrir l'éditeur",
+          onClick: () => window.open(`/documents/${docId}/editer`, "_blank", "noopener"),
+        },
+        duration: 12000,
+      });
+      onSelect({ kind: "current", versionNumber: nv.version_number });
+      onRestored?.();
+    } catch (e: unknown) {
+      toast.error(getApiErrorMessage(e, "Restauration impossible"));
+    }
   };
 
   return (
@@ -114,21 +153,54 @@ export function VersionSwitcher({
         <DownloadSimple className="h-4 w-4" />
         Telecharger cette version
       </Button>
+      {canEdit && selection.kind === "archive" && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-2 gap-1.5"
+          onClick={() => void handleEditVersion()}
+        >
+          <ClockClockwise className="h-4 w-4" />
+          Modifier cette version
+        </Button>
+      )}
+      {canEdit && selection.kind === "current" && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-2 gap-1.5"
+          onClick={() => window.open(`/documents/${docId}/editer`, "_blank", "noopener")}
+        >
+          <ArrowSquareOut className="h-4 w-4" />
+          Modifier cette version
+        </Button>
+      )}
     </div>
   );
 }
 
 export function VersionPreviewPane({
   docId,
+  doc,
   docMime,
   selection,
 }: {
   docId: number;
+  doc?: Document;
   docMime?: string;
   selection: VersionSelection;
 }) {
   if (selection.kind === "current") {
     return null;
+  }
+  const v = selection.version;
+  // Word / Excel / PowerPoint : aperçu fidèle dans Collabora (lecture seule), jamais un téléchargement.
+  if (doc && resolvePreviewKind(v.mime_type || docMime || "", v.file_name) === "office") {
+    return (
+      <div className="h-[min(72dvh,720px)]">
+        <DocumentOfficeEditor doc={doc} fill previewOnly versionId={v.id} />
+      </div>
+    );
   }
   return (
     <ArchivedVersionPreview
@@ -253,10 +325,8 @@ function ArchivedVersionPreview({
     );
   }
   return (
-    <iframe
-      src={src}
-      title={title}
-      className="h-[40vh] w-full rounded-lg border border-border"
-    />
+    <p className="text-sm text-muted-foreground">
+      Aperçu indisponible pour ce format. Utilisez « Télécharger cette version ».
+    </p>
   );
 }

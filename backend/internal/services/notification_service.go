@@ -13,13 +13,16 @@ const (
 	NotifTypeWorkflowRejected  = "WORKFLOW_REJECTED"
 	NotifTypeWorkflowCancelled = "WORKFLOW_CANCELLED"
 	NotifTypeWorkflowAdvanced  = "WORKFLOW_STEP"
+	NotifTypeWorkflowReturned  = "WORKFLOW_RETURNED"
+	NotifTypeWorkflowEscalated = "WORKFLOW_ESCALATED"
+	NotifTypeWorkflowDelegated = "WORKFLOW_DELEGATED"
 )
 
 type NotificationService struct {
-	collab    *repository.CollaborationRepository
-	email     *EmailService
-	users     repository.UserRepository
-	realtime  *NotificationRealtime
+	collab   *repository.CollaborationRepository
+	email    *EmailService
+	users    repository.UserRepository
+	realtime *NotificationRealtime
 }
 
 func NewNotificationService(
@@ -48,9 +51,9 @@ func (s *NotificationService) Send(userID uint, typ, title, message, link string
 	if s.realtime != nil {
 		s.realtime.Publish(userID, *n)
 	}
-	if s.email != nil && s.users != nil {
-		if u, err := s.users.GetByID(userID); err == nil && u.Email != "" {
-			s.email.Send(u.Email, title, fmt.Sprintf("%s\n\n%s", message, link))
+	if s.email != nil && s.email.Enabled() && s.users != nil {
+		if u, err := s.users.GetByID(userID); err == nil && u.IsActive && u.Email != "" {
+			s.email.SendAsync(u.Email, "ArchiFlow — "+title, notificationBody(u.FirstName, message, link))
 		}
 	}
 	return nil
@@ -68,4 +71,16 @@ func (s *NotificationService) SendMany(userIDs []uint, typ, title, message, link
 		seen[id] = struct{}{}
 		_ = s.Send(id, typ, title, message, link)
 	}
+}
+
+func notificationBody(firstName, message, link string) string {
+	greeting := "Bonjour,"
+	if firstName != "" {
+		greeting = "Bonjour " + firstName + ","
+	}
+	body := greeting + "\n\n" + message + "\n"
+	if link != "" {
+		body += fmt.Sprintf("\nOuvrir dans ArchiFlow : %s\n", AppURL(link))
+	}
+	return body + "\n— ArchiFlow"
 }

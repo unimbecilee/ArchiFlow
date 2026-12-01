@@ -21,6 +21,24 @@ type DocumentHandler struct {
 	collaborationService *services.CollaborationService
 	policyService        *services.PolicyService
 	auditService         *services.AuditService
+	consultations        ConsultationRecorder
+}
+
+// ConsultationRecorder enregistre qu'un approbateur a ouvert ou téléchargé un document en validation.
+type ConsultationRecorder interface {
+	RecordConsultation(docID, userID uint, role, kind string)
+}
+
+// SetConsultationRecorder branche le moteur de workflow (preuve de consultation côté serveur).
+func (h *DocumentHandler) SetConsultationRecorder(r ConsultationRecorder) { h.consultations = r }
+
+func (h *DocumentHandler) recordConsultation(c echo.Context, docID uint, kind string) {
+	if h.consultations == nil {
+		return
+	}
+	if userID, err := userIDFromContext(c); err == nil {
+		h.consultations.RecordConsultation(docID, userID, roleFromContext(c), kind)
+	}
 }
 
 func NewDocumentHandler(
@@ -122,34 +140,34 @@ func parseLimitQuery(c echo.Context, def int) int {
 
 func documentToView(d models.Document) map[string]any {
 	return map[string]any{
-		"id":                    d.ID,
-		"titre":                 d.Title,
-		"title":                 d.Title,
-		"description":           d.Description,
-		"date_creation":         d.CreatedAt,
-		"derniere_modification": d.UpdatedAt,
-		"taille":                d.Size,
-		"taille_formatee":       services.FormatFileSize(d.Size),
-		"type_document":         d.Category,
-		"categorie":             d.Category,
-		"dossier_id":            d.FolderID,
-		"folder_id":             d.FolderID,
-		"minio_url":             d.MinioURL,
-		"mime_type":             d.MimeType,
-		"file_name":             d.FileName,
-		"status":                  d.Status,
-		"current_version_number":  d.CurrentVersionNumber,
-		"rejected_at_version":     d.RejectedAtVersion,
-		"previewable":             services.IsPreviewableMime(d.MimeType),
-		"editable":                services.IsEditableDocument(d.MimeType, d.FileName),
-		"office_editable":         services.IsOfficeDocument(d.MimeType, d.FileName),
-		"classification":          d.Classification,
-		"department":              d.Department,
-		"owner_id":                d.OwnerID,
-		"locked_by_id":          d.LockedByID,
-		"locked_at":             d.LockedAt,
-		"is_locked":             d.LockedByID != nil,
-		"content_sha256":        d.ContentSHA256,
+		"id":                     d.ID,
+		"titre":                  d.Title,
+		"title":                  d.Title,
+		"description":            d.Description,
+		"date_creation":          d.CreatedAt,
+		"derniere_modification":  d.UpdatedAt,
+		"taille":                 d.Size,
+		"taille_formatee":        services.FormatFileSize(d.Size),
+		"type_document":          d.Category,
+		"categorie":              d.Category,
+		"dossier_id":             d.FolderID,
+		"folder_id":              d.FolderID,
+		"minio_url":              d.MinioURL,
+		"mime_type":              d.MimeType,
+		"file_name":              d.FileName,
+		"status":                 d.Status,
+		"current_version_number": d.CurrentVersionNumber,
+		"rejected_at_version":    d.RejectedAtVersion,
+		"previewable":            services.IsPreviewableMime(d.MimeType),
+		"editable":               services.IsEditableDocument(d.MimeType, d.FileName),
+		"office_editable":        services.IsOfficeDocument(d.MimeType, d.FileName),
+		"classification":         d.Classification,
+		"department":             d.Department,
+		"owner_id":               d.OwnerID,
+		"locked_by_id":           d.LockedByID,
+		"locked_at":              d.LockedAt,
+		"is_locked":              d.LockedByID != nil,
+		"content_sha256":         d.ContentSHA256,
 	}
 }
 
@@ -458,6 +476,7 @@ func (h *DocumentHandler) Download(c echo.Context) error {
 		return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
 	}
 	defer reader.Close()
+	h.recordConsultation(c, id, models.ConsultationDownload)
 	h.auditDoc(c, "document.download", id)
 
 	c.Response().Header().Set("Content-Type", mime)
@@ -465,6 +484,27 @@ func (h *DocumentHandler) Download(c echo.Context) error {
 		c.Response().Header().Set("Content-Disposition", cd)
 	}
 	return c.Stream(http.StatusOK, mime, reader)
+}
+
+// DownloadURL GET /api/documents/:id/download-url — lien direct pour les gros fichiers
+func (h *DocumentHandler) DownloadURL(c echo.Context) error {
+	if _, err := userIDFromContext(c); err != nil {
+		return err
+	}
+	id, err := parseUintParam(c, "id")
+	if err != nil {
+		return err
+	}
+	if err := h.ensureDocAccess(c, id); err != nil {
+		return err
+	}
+	url, err := h.documentService.PresignedDownloadByID(c.Request().Context(), id)
+	if err != nil {
+		return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
+	}
+	h.recordConsultation(c, id, models.ConsultationDownload)
+	h.auditDoc(c, "document.download", id)
+	return c.JSON(http.StatusOK, map[string]any{"success": true, "url": url})
 }
 
 // Preview GET /api/documents/:id/preview — stream inline si type supporté
@@ -494,6 +534,7 @@ func (h *DocumentHandler) Preview(c echo.Context) error {
 		if err != nil {
 			return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
 		}
+		h.recordConsultation(c, id, models.ConsultationPreview)
 		return c.JSON(http.StatusOK, map[string]any{"success": true, "url": url})
 	}
 
@@ -502,9 +543,11 @@ func (h *DocumentHandler) Preview(c echo.Context) error {
 		return c.JSON(contentErrorStatus(err), map[string]any{"success": false, "error": err.Error()})
 	}
 	defer reader.Close()
+	h.recordConsultation(c, id, models.ConsultationPreview)
 
-	c.Response().Header().Set("Content-Type", mime)
-	utils.ApplyPreviewSecurityHeaders(c.Response().Header(), mime)
+	safeMime := utils.SafeInlineContentType(mime)
+	c.Response().Header().Set("Content-Type", safeMime)
+	utils.ApplyPreviewSecurityHeaders(c.Response().Header(), safeMime)
 	if services.IsPreviewable(mime, filename) {
 		if cd := utils.ContentDispositionInline(filename); cd != "" {
 			c.Response().Header().Set("Content-Disposition", cd)
@@ -536,9 +579,26 @@ func (h *DocumentHandler) Patch(c echo.Context) error {
 		FolderID       *uint   `json:"folder_id"`
 		Classification *string `json:"classification" validate:"omitempty,oneof=PUBLIC INTERNE CONFIDENTIEL"`
 		Department     *string `json:"department" validate:"omitempty,max=128"`
+		Title          *string `json:"titre" validate:"omitempty,max=255"`
+		Description    *string `json:"description" validate:"omitempty,max=2000"`
 	}
 	if err := bindJSONStrict(c, &body); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "invalid body"})
+	}
+
+	// Renommage / description : ne déplace pas le document.
+	if body.Title != nil || body.Description != nil {
+		if err := h.ensureDocPolicy(c, id, services.ActionWrite); err != nil {
+			return err
+		}
+		doc, err := h.documentService.Rename(id, body.Title, body.Description)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": err.Error()})
+		}
+		h.auditDoc(c, "document.rename", id)
+		if body.Classification == nil && body.Department == nil {
+			return c.JSON(http.StatusOK, map[string]any{"success": true, "data": h.documentToViewForUser(c, *doc)})
+		}
 	}
 
 	metaOnly := body.FolderID == nil && (body.Classification != nil || body.Department != nil)

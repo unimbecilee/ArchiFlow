@@ -24,6 +24,7 @@ import { IntegrityHash } from "@/components/documents/integrity-hash";
 import { PageFrame } from "@/components/layout/page-frame";
 import { PageHeader } from "@/components/layout/page-header";
 import { PagePanel } from "@/components/layout/page-panel";
+import { DocumentSignaturesPanel } from "@/components/documents/document-signatures-panel";
 import { ErrorBanner } from "@/components/layout/error-banner";
 import { ListSkeleton } from "@/components/layout/list-skeleton";
 import type { Document } from "@/types/documents";
@@ -33,6 +34,7 @@ import type {
   Tag as DocTag,
 } from "@/types/collaboration";
 import type { ValidationContext } from "@/types/workflows";
+import { getApiErrorMessage } from "@/lib/api-error";
 import { WorkflowStatusBanner } from "@/components/workflows/workflow-status-banner";
 import { DocumentPreviewPane } from "@/components/documents/document-preview-pane";
 import { DocumentCommentsPanel } from "@/components/documents/document-comments-panel";
@@ -43,6 +45,8 @@ import {
 } from "@/components/documents/version-switcher";
 import { DocumentTextEditor } from "@/components/documents/document-text-editor";
 import { DocumentOfficeEditor } from "@/components/documents/document-office-editor";
+import { EditLockBanner } from "@/components/documents/edit-lock-banner";
+import { OfficeEditLauncher } from "@/components/documents/office-edit-launcher";
 import { isOfficeDocument } from "@/lib/office-document";
 import { isPlainTextPreferable } from "@/lib/preview-kind";
 import { toast } from "sonner";
@@ -50,7 +54,8 @@ import {
   addDocumentTag,
   getDocument,
   getDocumentTags,
-  listComments,
+  getDiscussion,
+  type Discussion,
   listVersions,
   removeDocumentTag,
   shareDocument,
@@ -65,6 +70,7 @@ import {
   unlockDocument,
   updateDocumentClassification,
 } from "@/services/documents.service";
+import { DocumentActionsMenu } from "@/components/documents/document-actions-menu";
 import {
   addFavorite,
   getFavoriteStatus,
@@ -72,9 +78,14 @@ import {
 } from "@/services/favorites.service";
 import {
   getValidationContext,
+  getWorkflowRoute,
   restartValidation,
+  resubmitInstance,
   startValidation,
 } from "@/services/workflows.service";
+import { WorkflowRouteSimple } from "@/components/workflows/workflow-route-simple";
+import { stepsFromDefinition } from "@/lib/workflow-diagram-data";
+import type { WorkflowRoute } from "@/types/workflows";
 import { useAuthStore } from "@/store/auth-store";
 
 const DOC_TABS = new Set([
@@ -92,9 +103,12 @@ export default function DocumentDetailPage() {
   const { user } = useAuthStore();
   const docId = Number(params.id);
   const versionsRef = useRef<HTMLDivElement>(null);
+  const loadedId = useRef<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const [doc, setDoc] = useState<Document | null>(null);
   const [comments, setComments] = useState<DocumentComment[]>([]);
+  const [discussion, setDiscussion] = useState<Discussion | null>(null);
   const [versions, setVersions] = useState<DocumentVersion[]>([]);
   const [tags, setTags] = useState<DocTag[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,6 +127,7 @@ export default function DocumentDetailPage() {
   );
   const [restarting, setRestarting] = useState(false);
   const [startingValidation, setStartingValidation] = useState(false);
+  const [route, setRoute] = useState<WorkflowRoute | null>(null);
   const [versionSelection, setVersionSelection] = useState<VersionSelection>({
     kind: "current",
     versionNumber: 1,
@@ -130,18 +145,21 @@ export default function DocumentDetailPage() {
 
   const load = useCallback(async () => {
     if (!docId || Number.isNaN(docId)) return;
-    setLoading(true);
+    // Après une action, recharger sans remplacer la page par un squelette.
+    if (loadedId.current !== docId) setLoading(true);
     setError(null);
     try {
       const [d, c, v, t, vctx] = await Promise.all([
         getDocument(docId),
-        listComments(docId),
+        getDiscussion(docId),
         listVersions(docId),
         getDocumentTags(docId),
         getValidationContext(docId).catch(() => null),
       ]);
+      loadedId.current = docId;
       setDoc(d);
-      setComments(c);
+      setComments(c.comments);
+      setDiscussion(c);
       setVersions(v);
       setTags(t);
       setValidationCtx(vctx);
@@ -171,7 +189,9 @@ export default function DocumentDetailPage() {
   const refreshComments = useCallback(async () => {
     if (!docId || Number.isNaN(docId)) return;
     try {
-      setComments(await listComments(docId));
+      const d = await getDiscussion(docId);
+      setComments(d.comments);
+      setDiscussion(d);
     } catch {
       /* keep existing list on transient failure */
     }
@@ -212,6 +232,24 @@ export default function DocumentDetailPage() {
     }
   };
 
+  /** Exécute une action de bouton : un échec est toujours signalé à l'écran. */
+  const runAction = async (
+    action: () => Promise<unknown>,
+    success: string,
+    failure: string,
+  ) => {
+    setBusy(true);
+    try {
+      await action();
+      toast.success(success);
+      await load();
+    } catch (e: unknown) {
+      toast.error(getApiErrorMessage(e, failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleShare = async () => {
     if (!shareEmail.trim()) return;
     setShareError(null);
@@ -224,6 +262,7 @@ export default function DocumentDetailPage() {
       setShareEmail("");
       setShareMessage("");
       setShowShare(false);
+      toast.success("Document partagé");
     } catch (e: unknown) {
       const err = e as { response?: { data?: { error?: string } } };
       setShareError(
@@ -234,18 +273,29 @@ export default function DocumentDetailPage() {
   };
 
   const handleAddTag = async () => {
-    if (!tagName.trim()) return;
-    await addDocumentTag(docId, tagName.trim());
-    setTagName("");
-    load();
+    const name = tagName.trim();
+    if (!name) return;
+    await runAction(
+      async () => {
+        await addDocumentTag(docId, name);
+        setTagName("");
+      },
+      "Étiquette ajoutée",
+      "Ajout de l'étiquette impossible",
+    );
   };
 
   const handleUploadVersion = async () => {
     if (!versionFile) return;
-    await uploadVersion(docId, versionFile, versionComment);
-    setVersionFile(null);
-    setVersionComment("");
-    load();
+    await runAction(
+      async () => {
+        await uploadVersion(docId, versionFile, versionComment);
+        setVersionFile(null);
+        setVersionComment("");
+      },
+      "Nouvelle version enregistrée",
+      "Envoi de la version impossible",
+    );
   };
 
   const handleRestartValidation = async () => {
@@ -254,7 +304,34 @@ export default function DocumentDetailPage() {
       await restartValidation(docId, "Relance après correction");
       router.push("/workflows/en-cours");
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Impossible de relancer");
+      toast.error(getApiErrorMessage(e, "Impossible de relancer"));
+    } finally {
+      setRestarting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== "workflow" || !doc || (doc.status && doc.status !== "BROUILLON")) {
+      return;
+    }
+    getWorkflowRoute(docId)
+      .then(setRoute)
+      .catch(() => setRoute(null));
+  }, [tab, doc, docId]);
+
+  const handleResubmit = async () => {
+    if (!validationCtx?.returned_instance_id) return;
+    setRestarting(true);
+    try {
+      await resubmitInstance(
+        validationCtx.returned_instance_id,
+        "Reprise après correction",
+      );
+      toast.success("Validation reprise");
+      await load();
+      router.push("/workflows/en-cours");
+    } catch (e: unknown) {
+      toast.error(getApiErrorMessage(e, "Impossible de reprendre la validation"));
     } finally {
       setRestarting(false);
     }
@@ -268,9 +345,7 @@ export default function DocumentDetailPage() {
       setTab("workflow");
       await load();
     } catch (e: unknown) {
-      toast.error(
-        e instanceof Error ? e.message : "Soumission à validation impossible",
-      );
+      toast.error(getApiErrorMessage(e, "Soumission à validation impossible"));
     } finally {
       setStartingValidation(false);
     }
@@ -297,9 +372,10 @@ export default function DocumentDetailPage() {
     versionSelection.kind === "current" &&
     (preferPlainText || !isOfficeDocument(doc.mime_type, doc.file_name));
   const showArchivePreview = versionSelection.kind === "archive";
+  // Aperçu toujours présent : pour un document bureautique il s'affiche en lecture seule (Collabora),
+  // distinct de l'édition qui s'ouvre en grand.
   const showPreviewPanel =
-    (showCurrentPreview && !showOfficeEditor && !showTextEditor) ||
-    showArchivePreview;
+    (showCurrentPreview && !showTextEditor) || showArchivePreview;
   const hasMainWorkspace =
     showOfficeEditor || showTextEditor || showPreviewPanel;
 
@@ -372,15 +448,16 @@ export default function DocumentDetailPage() {
             </IconTooltipButton>
             <IconTooltipButton
               label={favorited ? "Retirer favori" : "Ajouter aux favoris"}
-              onClick={async () => {
-                if (favorited) {
-                  await removeFavorite(docId);
-                  setFavorited(false);
-                } else {
-                  await addFavorite(docId);
-                  setFavorited(true);
-                }
-              }}
+              onClick={() =>
+                void runAction(
+                  async () => {
+                    if (favorited) await removeFavorite(docId);
+                    else await addFavorite(docId);
+                  },
+                  favorited ? "Retiré des favoris" : "Ajouté aux favoris",
+                  "Impossible de mettre à jour le favori",
+                )
+              }
               className="h-9 w-9 rounded-lg"
             >
               <Star
@@ -388,29 +465,28 @@ export default function DocumentDetailPage() {
                 weight={favorited ? "fill" : "regular"}
               />
             </IconTooltipButton>
-            {doc.is_locked ? (
-              <IconTooltipButton
-                label="Déverrouiller"
-                onClick={async () => {
-                  await unlockDocument(docId);
-                  load();
-                }}
-                className="h-9 w-9 rounded-lg"
-              >
+            <IconTooltipButton
+              label={doc.is_locked ? "Déverrouiller" : "Verrouiller"}
+              onClick={() =>
+                void runAction(
+                  () =>
+                    doc.is_locked
+                      ? unlockDocument(docId)
+                      : lockDocument(docId),
+                  doc.is_locked
+                    ? "Document déverrouillé"
+                    : "Document verrouillé",
+                  "Verrouillage impossible",
+                )
+              }
+              className="h-9 w-9 rounded-lg"
+            >
+              {doc.is_locked ? (
                 <LockOpen className="h-4 w-4" />
-              </IconTooltipButton>
-            ) : (
-              <IconTooltipButton
-                label="Verrouiller"
-                onClick={async () => {
-                  await lockDocument(docId);
-                  load();
-                }}
-                className="h-9 w-9 rounded-lg"
-              >
+              ) : (
                 <Lock className="h-4 w-4" />
-              </IconTooltipButton>
-            )}
+              )}
+            </IconTooltipButton>
             <IconTooltipButton
               label="Partager"
               onClick={() => setShowShare(!showShare)}
@@ -418,6 +494,12 @@ export default function DocumentDetailPage() {
             >
               <ShareNetwork className="h-4 w-4" />
             </IconTooltipButton>
+            <DocumentActionsMenu
+              doc={doc}
+              hideOpen
+              onChanged={() => void load()}
+              onDeleted={() => router.push("/mes-documents")}
+            />
           </div>
         </div>
       </div>
@@ -427,6 +509,7 @@ export default function DocumentDetailPage() {
           context={validationCtx}
           onScrollToVersions={scrollToVersions}
           onRestart={handleRestartValidation}
+          onResubmit={handleResubmit}
           restarting={restarting}
         />
       )}
@@ -452,13 +535,17 @@ export default function DocumentDetailPage() {
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_min(100%,320px)] xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-6">
+          <EditLockBanner docId={docId} />
           {showOfficeEditor && (
             <PagePanel
               title="Édition bureautique"
-              subtitle="Collabora / OnlyOffice — sauvegarde = nouvelle version"
+              subtitle="Une session d'édition = une seule version"
               delay={0.08}
             >
-              <DocumentOfficeEditor doc={doc} onSaved={load} />
+              <OfficeEditLauncher
+                doc={doc}
+                onChanged={load}
+              />
             </PagePanel>
           )}
 
@@ -495,14 +582,21 @@ export default function DocumentDetailPage() {
               </div>
               <div className="p-2 sm:p-3">
                 {versionSelection.kind === "current" ? (
-                  <DocumentPreviewPane
-                    doc={doc}
-                    expanded
-                    maxHeightClass="min-h-[min(72dvh,720px)] max-h-[min(78dvh,780px)]"
-                  />
+                  showOfficeEditor ? (
+                    <div className="h-[min(72dvh,720px)]">
+                      <DocumentOfficeEditor doc={doc} fill previewOnly />
+                    </div>
+                  ) : (
+                    <DocumentPreviewPane
+                      doc={doc}
+                      expanded
+                      maxHeightClass="min-h-[min(72dvh,720px)] max-h-[min(78dvh,780px)]"
+                    />
+                  )
                 ) : (
                   <VersionPreviewPane
                     docId={docId}
+                    doc={doc}
                     docMime={doc.mime_type}
                     selection={versionSelection}
                   />
@@ -585,6 +679,12 @@ export default function DocumentDetailPage() {
                 docId={docId}
                 comments={comments}
                 onChanged={refreshComments}
+                canComment={discussion?.canComment ?? true}
+                sharedWith={discussion?.sharedWith ?? 0}
+                onShare={() => {
+                  setShowShare(true);
+                  setTab("partage");
+                }}
               />
 
               <PagePanel
@@ -613,7 +713,11 @@ export default function DocumentDetailPage() {
                             type="button"
                             className="opacity-80 hover:opacity-100"
                             onClick={() =>
-                              removeDocumentTag(docId, t.id).then(load)
+                              void runAction(
+                                () => removeDocumentTag(docId, t.id),
+                                "Étiquette retirée",
+                                "Retrait impossible",
+                              )
                             }
                             aria-label={`Retirer ${t.name}`}
                           >
@@ -750,6 +854,10 @@ export default function DocumentDetailPage() {
                   )}
                 </PagePanel>
               )}
+              <DocumentSignaturesPanel
+                docId={docId}
+                canSign={doc.status !== "ARCHIVE"}
+              />
             </>
           )}
 
@@ -768,6 +876,8 @@ export default function DocumentDetailPage() {
                   versions={versions}
                   selection={versionSelection}
                   onSelect={setVersionSelection}
+                  canEdit={!!doc.can_write && doc.status !== "EN_VALIDATION"}
+                  onRestored={load}
                 />
                 <div className="space-y-2 border-t border-border pt-3">
                   <div className="flex flex-col gap-2">
@@ -794,9 +904,9 @@ export default function DocumentDetailPage() {
                     size="sm"
                     className="w-full"
                     onClick={handleUploadVersion}
-                    disabled={!versionFile}
+                    disabled={!versionFile || busy}
                   >
-                    Déposer la version
+                    {busy ? "Envoi…" : "Déposer la version"}
                   </Button>
                   {versions.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
@@ -827,17 +937,32 @@ export default function DocumentDetailPage() {
           )}
 
           {tab === "workflow" &&
-            (doc.status === "BROUILLON" || !doc.status) && (
+            (doc.status === "BROUILLON" || !doc.status) &&
+            !validationCtx?.returned_instance_id && (
               <PagePanel
                 compact
                 title="Workflow"
                 subtitle="Soumettre ce document au circuit de validation"
               >
                 <div className="space-y-3">
-                  <p className="text-sm text-muted-foreground">
-                    Le document passera en validation et les approbateurs
-                    seront notifiés.
-                  </p>
+                  {route ? (
+                    <div className="space-y-3">
+                      <p className="text-sm text-foreground">
+                        Circuit :{" "}
+                        <span className="font-semibold">{route.workflow.name}</span>
+                      </p>
+                      <WorkflowRouteSimple
+                        steps={stepsFromDefinition(route.workflow, route.applicable_step_ids)}
+                        onApproved={route.workflow.on_approved}
+                        description={route.workflow.description}
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Le document passera en validation et les approbateurs
+                      seront notifiés.
+                    </p>
+                  )}
                   <Button
                     size="sm"
                     className="w-full gap-1.5"
@@ -852,6 +977,30 @@ export default function DocumentDetailPage() {
                 </div>
               </PagePanel>
             )}
+          {tab === "workflow" && validationCtx?.returned_instance_id && (
+            <PagePanel
+              compact
+              title="Workflow"
+              subtitle="Correction demandée par un approbateur"
+            >
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {validationCtx.can_resubmit
+                    ? "Une nouvelle version a été importée : vous pouvez reprendre la validation."
+                    : "Importez une nouvelle version du document, puis reprenez la validation."}
+                </p>
+                <Button
+                  size="sm"
+                  className="w-full gap-1.5"
+                  onClick={() => void handleResubmit()}
+                  disabled={restarting || !validationCtx.can_resubmit}
+                >
+                  <PaperPlaneTilt className="h-4 w-4" />
+                  {restarting ? "Envoi…" : "Reprendre la validation"}
+                </Button>
+              </div>
+            </PagePanel>
+          )}
           {tab === "workflow" &&
             !validationCtx &&
             doc.status &&

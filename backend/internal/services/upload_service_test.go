@@ -36,10 +36,37 @@ func TestValidateResumableUploadMeta(t *testing.T) {
 	if err := ValidateResumableUploadMeta("clip.mp4", "video/mp4", 1<<30); err != nil {
 		t.Fatalf("video expected ok: %v", err)
 	}
-	if err := ValidateResumableUploadMeta("virus.exe", "application/octet-stream", 1024); err == nil {
-		t.Fatal("expected blocked extension")
+	for _, name := range []string{"outil.exe", "page.html", "logo.svg", "archive.iso", "sans_extension"} {
+		if err := ValidateResumableUploadMeta(name, "text/html", 1024); err != nil {
+			t.Fatalf("%s: tout type doit être accepté: %v", name, err)
+		}
 	}
-	if err := ValidateResumableUploadMeta("page.html", "text/html", 1024); err == nil {
-		t.Fatal("expected blocked mime")
+	t.Setenv("UPLOAD_BLOCKED_EXTENSIONS", "exe, .BAT")
+	if err := ValidateResumableUploadMeta("virus.EXE", "", 1024); err == nil {
+		t.Fatal("expected configured extension to be blocked")
+	}
+	if err := ValidateResumableUploadMeta("run.bat", "", 1024); err == nil {
+		t.Fatal("expected configured extension to be blocked")
+	}
+}
+
+func TestValidateAnonymousDeposit(t *testing.T) {
+	if err := ValidateAnonymousDeposit("facture.pdf"); err != nil {
+		t.Fatalf("pdf attendu ok: %v", err)
+	}
+	if err := ValidateAnonymousDeposit("page.html"); err == nil {
+		t.Fatal("dépôt anonyme html attendu refusé")
+	}
+}
+
+func TestPartSizeStaysUnderS3Limit(t *testing.T) {
+	for _, size := range []int64{1, 1 << 30, 50 << 30, 700 << 30, 5 << 40} {
+		part := config.PartSizeForFile(size)
+		if n := config.TotalParts(size, part); n > 10000 {
+			t.Fatalf("size %d: %d parts", size, n)
+		}
+		if part < config.MinMultipartPartSize {
+			t.Fatalf("size %d: part %d trop petite", size, part)
+		}
 	}
 }

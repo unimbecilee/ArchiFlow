@@ -5,6 +5,8 @@ import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import { AppProviders } from "./providers";
 import { OfflineBanner } from "@/components/layout/offline-banner";
+// La CSP bloque la feuille injectee par sonner : on la sert avec l'application.
+import "sonner/dist/styles.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

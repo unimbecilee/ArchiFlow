@@ -1,10 +1,12 @@
 package services
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/png"
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
@@ -21,9 +23,10 @@ func (s *MFAService) GenerateSecret(issuer, accountName string) (string, string,
 		Issuer:      issuer,
 		AccountName: accountName,
 		SecretSize:  32,
-		Algorithm:   otp.AlgorithmSHA256,
-		Digits:      6,
-		Period:      30,
+		// SHA-1 : seul algorithme géré par toutes les applications, et celui de ValidateCode.
+		Algorithm: otp.AlgorithmSHA1,
+		Digits:    6,
+		Period:    30,
 	})
 	if err != nil {
 		return "", "", err
@@ -80,10 +83,27 @@ func (s *MFAService) ConsumeRecoveryCode(encoded string, code string) (string, b
 }
 
 func (s *MFAService) QRCodeURL(secret string) string {
-	return fmt.Sprintf("otpauth://totp/ArchiFlow?secret=%s&issuer=ArchiFlow&algorithm=SHA256&digits=6&period=30", secret)
+	return fmt.Sprintf("otpauth://totp/ArchiFlow?secret=%s&issuer=ArchiFlow&algorithm=SHA1&digits=6&period=30", secret)
 }
 
 func (s *MFAService) ProvisioningURI(secret, issuer, accountName string) string {
-	return fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA256&digits=6&period=30",
+	return fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=30",
 		issuer, accountName, secret, issuer)
+}
+
+// QRCodeDataURL dessine le QR localement : le secret ne quitte jamais le serveur ArchiFlow.
+func (s *MFAService) QRCodeDataURL(provisioningURL string) (string, error) {
+	key, err := otp.NewKeyFromURL(provisioningURL)
+	if err != nil {
+		return "", err
+	}
+	img, err := key.Image(200, 200)
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }

@@ -1,7 +1,6 @@
 import type { User } from "@/types/auth";
 
 export type AdminUserDetail = User & {
-  pydio_user_id?: string;
 };
 
 export type AdminUpdateUserPayload = {

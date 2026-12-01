@@ -11,6 +11,10 @@ type InitUploadRequest struct {
 	Title       string `json:"title,omitempty" validate:"omitempty,max=255"`
 	Description string `json:"description,omitempty" validate:"omitempty,max=2000"`
 	Category    string `json:"category,omitempty" validate:"omitempty,max=100"`
+	// ResumeSessionID reprend une session interrompue (fichiers sans empreinte côté client).
+	// DocumentID : ajoute une version à ce document au lieu d'en créer un.
+	DocumentID      *uint  `json:"document_id,omitempty" validate:"omitempty,gt=0"`
+	ResumeSessionID string `json:"resume_session_id,omitempty" validate:"omitempty,uuid"`
 }
 
 type InitUploadResponse struct {
@@ -31,15 +35,15 @@ type UploadPartURLResponse struct {
 }
 
 type UploadSessionStatusResponse struct {
-	SessionID      uuid.UUID      `json:"session_id"`
-	Status         string         `json:"status"`
-	FileName       string         `json:"file_name"`
-	FileSize       int64          `json:"file_size"`
-	PartSize       int64          `json:"part_size"`
-	TotalParts     int            `json:"total_parts"`
-	CompletedParts []PartStatus   `json:"completed_parts"`
-	DocumentID     *uint          `json:"document_id,omitempty"`
-	ErrorMessage   string         `json:"error_message,omitempty"`
+	SessionID      uuid.UUID    `json:"session_id"`
+	Status         string       `json:"status"`
+	FileName       string       `json:"file_name"`
+	FileSize       int64        `json:"file_size"`
+	PartSize       int64        `json:"part_size"`
+	TotalParts     int          `json:"total_parts"`
+	CompletedParts []PartStatus `json:"completed_parts"`
+	DocumentID     *uint        `json:"document_id,omitempty"`
+	ErrorMessage   string       `json:"error_message,omitempty"`
 }
 
 type PartStatus struct {

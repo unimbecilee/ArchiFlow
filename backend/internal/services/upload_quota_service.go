@@ -6,21 +6,14 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
-	"archiflow/backend/internal/config"
 	"archiflow/backend/internal/repository"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // UploadQuotaService enforces storage and concurrent upload limits.
 type UploadQuotaService struct {
 	docRepo    *repository.DocumentRepository
 	uploadRepo *repository.UploadRepository
-	rdb        *redis.Client
-	memLocks   sync.Map // fallback when Redis unavailable: sha256 -> expiry
 }
 
 func NewUploadQuotaService(
@@ -30,7 +23,6 @@ func NewUploadQuotaService(
 	return &UploadQuotaService{
 		docRepo:    docRepo,
 		uploadRepo: uploadRepo,
-		rdb:        config.RedisClient(),
 	}
 }
 
@@ -82,40 +74,4 @@ func (q *UploadQuotaService) CheckConcurrent(ctx context.Context, userID uint) e
 		return fmt.Errorf("trop d'uploads simultanes (max %d)", maxConcurrentUploads())
 	}
 	return nil
-}
-
-func uploadLockKey(userID uint, sha256 string) string {
-	sha := strings.TrimSpace(sha256)
-	if sha == "" {
-		sha = "none"
-	}
-	return fmt.Sprintf("upload:lock:%d:%s", userID, sha)
-}
-
-// TryAcquireUploadLock prevents duplicate in-flight uploads for the same file hash.
-func (q *UploadQuotaService) TryAcquireUploadLock(ctx context.Context, userID uint, sha256 string) (bool, error) {
-	key := uploadLockKey(userID, sha256)
-	ttl := 7 * 24 * time.Hour
-	if q.rdb != nil {
-		ok, err := q.rdb.SetNX(ctx, key, "1", ttl).Result()
-		return ok, err
-	}
-	now := time.Now()
-	if v, loaded := q.memLocks.LoadOrStore(key, now.Add(ttl)); loaded {
-		if exp, ok := v.(time.Time); ok && exp.After(now) {
-			return false, nil
-		}
-		q.memLocks.Store(key, now.Add(ttl))
-	}
-	return true, nil
-}
-
-// ReleaseUploadLock frees the idempotence lock after complete/abort.
-func (q *UploadQuotaService) ReleaseUploadLock(ctx context.Context, userID uint, sha256 string) {
-	key := uploadLockKey(userID, sha256)
-	if q.rdb != nil {
-		_ = q.rdb.Del(ctx, key).Err()
-		return
-	}
-	q.memLocks.Delete(key)
 }

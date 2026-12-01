@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"archiflow/backend/internal/jobqueue"
 	"archiflow/backend/internal/models"
 	"archiflow/backend/internal/repository"
+	"archiflow/backend/internal/utils"
 
 	"gorm.io/gorm"
 )
@@ -277,6 +279,33 @@ func (s *DocumentService) OpenContentByID(ctx context.Context, id uint) (io.Read
 	return obj, mime, filename, nil
 }
 
+// PresignedDownloadByID applique les mêmes contrôles que OpenContentByID
+// puis délivre un lien de téléchargement direct de courte durée.
+func (s *DocumentService) PresignedDownloadByID(ctx context.Context, id uint) (string, error) {
+	doc, err := s.repo.FindByID(id)
+	if err != nil {
+		return "", err
+	}
+	if err := s.assertScanAllowsContent(doc); err != nil {
+		return "", err
+	}
+	bucket, key := resolveObjectLocation(doc, s.documentsBucket)
+	if bucket == "" || key == "" {
+		return "", ErrStorageMissing
+	}
+	if _, _, err := config.StatObject(ctx, bucket, key); err != nil {
+		if isMinioNotFound(err) {
+			return "", ErrStorageMissing
+		}
+		return "", fmt.Errorf("stockage: %w", err)
+	}
+	filename := doc.FileName
+	if filename == "" {
+		filename = doc.Title
+	}
+	return config.PresignDownload(ctx, bucket, key, utils.ContentDispositionAttachment(filename))
+}
+
 func resolveObjectLocation(doc *models.Document, defaultBucket string) (bucket, key string) {
 	bucket = strings.TrimSpace(doc.MinioBucket)
 	key = strings.TrimSpace(doc.MinioObjectName)
@@ -329,7 +358,23 @@ func (s *DocumentService) Restore(id, ownerID uint, isAdmin bool) error {
 			return errors.New("document sous conservation légale")
 		}
 	}
-	return s.repo.Restore(id, ownerID, isAdmin)
+	if err := s.repo.Restore(id, ownerID, isAdmin); err != nil {
+		return err
+	}
+	// Dossier d'origine supprimé : revenir à la racine, sinon le document reste invisible.
+	if doc, err := s.repo.FindByID(id); err == nil {
+		if doc.FolderID != nil {
+			if _, ferr := s.folderRepo.FindByID(*doc.FolderID); ferr != nil {
+				if err := s.repo.UpdateFields(id, map[string]any{"folder_id": nil}); err != nil {
+					return err
+				}
+			}
+		}
+		if task, err := jobqueue.NewSearchIndexTask(jobqueue.SearchIndexPayload{DocumentID: id}); err == nil {
+			_, _ = jobqueue.Enqueue(context.Background(), task)
+		}
+	}
+	return nil
 }
 
 func (s *DocumentService) Lock(id, userID uint, isAdmin bool) error {
@@ -366,7 +411,13 @@ func (s *DocumentService) Delete(id, ownerID uint, isAdmin bool) error {
 		return err
 	}
 	if !isAdmin && doc.OwnerID != ownerID {
-		return errors.New("forbidden")
+		return errors.New("seul le propriétaire peut supprimer ce document")
+	}
+	if doc.Status == models.DocumentStatusValidation {
+		return errors.New("document en validation : annulez le circuit avant de le supprimer")
+	}
+	if doc.LockedByID != nil && *doc.LockedByID != ownerID && !isAdmin {
+		return errors.New("document verrouillé par un autre utilisateur")
 	}
 	if s.retention != nil {
 		onHold, err := s.retention.IsOnHold(context.Background(), id)
@@ -423,6 +474,11 @@ func (s *DocumentService) Purge(id, ownerID uint, isAdmin bool) error {
 			return errors.New("document sous conservation légale : purge interdite")
 		}
 	}
+	// Les clés sont relevées avant la suppression des enregistrements.
+	keys, err := s.repo.ObjectKeys(id, s.documentsBucket)
+	if err != nil {
+		return fmt.Errorf("purge impossible : %w", err)
+	}
 	if err := s.repo.HardDelete(id, ownerID, isAdmin); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return errors.New("document introuvable dans la corbeille (déjà purgé ou non autorisé)")
@@ -430,7 +486,21 @@ func (s *DocumentService) Purge(id, ownerID uint, isAdmin bool) error {
 		return fmt.Errorf("purge impossible : %w", err)
 	}
 	jobqueue.EnqueueSearchDelete(context.Background(), id)
+	s.removeOrphanObjects(context.Background(), keys)
 	return nil
+}
+
+// removeOrphanObjects libère le stockage des fichiers qui ne sont plus référencés.
+func (s *DocumentService) removeOrphanObjects(ctx context.Context, keys []string) {
+	for _, key := range keys {
+		used, err := s.repo.ObjectReferenced(s.documentsBucket, key)
+		if err != nil || used {
+			continue
+		}
+		if err := config.RemoveObject(ctx, s.documentsBucket, key); err != nil {
+			log.Printf("purge: suppression de l'objet %s/%s impossible: %v", s.documentsBucket, key, err)
+		}
+	}
 }
 
 func (s *DocumentService) IsOnHold(ctx context.Context, id uint) (bool, error) {
@@ -467,6 +537,36 @@ func (s *DocumentService) MoveToFolder(id, ownerID uint, isAdmin bool, folderID 
 }
 
 // UpdateMACMetadata met a jour classification / departement (archiviste ou proprietaire).
+// Rename modifie le titre et la description d'un document.
+func (s *DocumentService) Rename(id uint, title, description *string) (*models.Document, error) {
+	doc, err := s.repo.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+	fields := map[string]any{}
+	if title != nil {
+		t := strings.TrimSpace(*title)
+		if t == "" {
+			return nil, errors.New("le titre est obligatoire")
+		}
+		fields["title"], doc.Title = t, t
+	}
+	if description != nil {
+		d := strings.TrimSpace(*description)
+		fields["description"], doc.Description = d, d
+	}
+	if len(fields) == 0 {
+		return doc, nil
+	}
+	if err := s.repo.UpdateFields(id, fields); err != nil {
+		return nil, err
+	}
+	if task, err := jobqueue.NewSearchIndexTask(jobqueue.SearchIndexPayload{DocumentID: id}); err == nil {
+		_, _ = jobqueue.Enqueue(context.Background(), task)
+	}
+	return doc, nil
+}
+
 func (s *DocumentService) UpdateMACMetadata(id uint, classification, department *string) (*models.Document, error) {
 	doc, err := s.repo.FindByID(id)
 	if err != nil {
@@ -532,49 +632,6 @@ func (s *DocumentService) GetByIDWithAuth(id uint, ownerID uint, isAdmin bool) (
 		return nil, errors.New("forbidden")
 	}
 	return doc, nil
-}
-
-type PydioSyncInput struct {
-	PydioNodeID string
-	Name        string
-	Path        string
-	MimeType    string
-	Size        int64
-	Workspace   string
-	Metadata    string
-	DocumentID  *uint
-}
-
-func (s *DocumentService) UpsertPydioSync(in PydioSyncInput) (*models.PydioDocumentSync, error) {
-	if in.PydioNodeID == "" {
-		return nil, fmt.Errorf("pydio_node_id required")
-	}
-	row := &models.PydioDocumentSync{
-		PydioNodeID:         in.PydioNodeID,
-		Name:                in.Name,
-		Path:                in.Path,
-		MimeType:            in.MimeType,
-		Size:                in.Size,
-		Workspace:           in.Workspace,
-		Metadata:            in.Metadata,
-		ArchiflowDocumentID: in.DocumentID,
-		SyncStatus:          "synced",
-	}
-	if row.Workspace == "" {
-		row.Workspace = "Common Files"
-	}
-	if err := s.repo.UpsertPydioSync(row); err != nil {
-		return nil, err
-	}
-	return row, nil
-}
-
-func (s *DocumentService) DeletePydioSync(nodeID string) error {
-	return s.repo.DeletePydioSyncByNodeID(nodeID)
-}
-
-func (s *DocumentService) ListPydioSync(limit int) ([]models.PydioDocumentSync, error) {
-	return s.repo.ListPydioSync(limit)
 }
 
 func FormatFileSize(size int64) string {

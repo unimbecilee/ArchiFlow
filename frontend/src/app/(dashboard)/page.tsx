@@ -34,6 +34,7 @@ export default function DashboardPage() {
       }}
       pendingItems={(pendingQuery.data ?? []).slice(0, 5).map((w) => ({
         id: String(w.id),
+        documentId: w.document_id,
         title: w.document_titre || `Document #${w.document_id}`,
         type: w.workflow_nom || "Validation",
         updatedAt: w.date_debut || new Date().toISOString(),

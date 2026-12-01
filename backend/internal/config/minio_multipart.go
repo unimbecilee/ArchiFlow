@@ -79,18 +79,31 @@ func PresignedPartURLTTL() time.Duration {
 	return 15 * time.Minute
 }
 
-// MaxResumableUploadBytes returns the per-file ceiling for resumable uploads (default 50 GiB).
+// MaxMultipartParts is the S3 limit on the number of parts of one object.
+const MaxMultipartParts = 10000
+
+// MaxResumableUploadBytes returns the per-file ceiling for resumable uploads
+// (default 5 TiB, the S3 maximum object size).
 func MaxResumableUploadBytes() int64 {
 	if raw := strings.TrimSpace(os.Getenv("MAX_UPLOAD_FILE_GB")); raw != "" {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
 			return n * (1 << 30)
 		}
 	}
-	return 50 * (1 << 30)
+	return 5 << 40
 }
 
-// PartSizeForFile picks MPU part size based on file size and env overrides.
+// PartSizeForFile picks MPU part size based on file size and env overrides,
+// growing it (whole MiB) when needed to stay within MaxMultipartParts.
 func PartSizeForFile(fileSize int64) int64 {
+	size := basePartSize(fileSize)
+	if minimum := (fileSize + MaxMultipartParts - 1) / MaxMultipartParts; minimum > size {
+		size = (minimum + (1 << 20) - 1) >> 20 << 20
+	}
+	return size
+}
+
+func basePartSize(fileSize int64) int64 {
 	if raw := strings.TrimSpace(os.Getenv("UPLOAD_PART_SIZE_BYTES")); raw != "" {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= MinMultipartPartSize {
 			return n
@@ -115,6 +128,50 @@ func TotalParts(fileSize, partSize int64) int {
 		return 1
 	}
 	return n
+}
+
+// PresignDownload returns a short-lived attachment URL on the browser-facing host,
+// so that large files are streamed straight to disk by the browser.
+func PresignDownload(ctx context.Context, bucket, objectKey, contentDisposition string) (string, error) {
+	client := presignClient()
+	if client == nil {
+		return "", fmt.Errorf("minio presign client not initialized")
+	}
+	params := make(url.Values)
+	params.Set("response-content-disposition", contentDisposition)
+	u, err := client.PresignedGetObject(ctx, bucket, objectKey, 5*time.Minute, params)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+// PresignUploadForm autorise un unique envoi POST d'un fichier de taille exacte vers une clé donnée.
+func PresignUploadForm(ctx context.Context, bucket, objectKey, contentType string, size int64, ttl time.Duration) (string, map[string]string, error) {
+	client := presignClient()
+	if client == nil {
+		return "", nil, fmt.Errorf("minio presign client not initialized")
+	}
+	if err := EnsureBucket(bucket); err != nil {
+		return "", nil, err
+	}
+	policy := minio.NewPostPolicy()
+	for _, err := range []error{
+		policy.SetBucket(bucket),
+		policy.SetKey(objectKey),
+		policy.SetExpires(time.Now().UTC().Add(ttl)),
+		policy.SetContentType(contentType),
+		policy.SetContentLengthRange(size, size),
+	} {
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	u, fields, err := client.PresignedPostPolicy(ctx, policy)
+	if err != nil {
+		return "", nil, err
+	}
+	return u.String(), fields, nil
 }
 
 // NewMultipartUpload starts an S3 multipart upload in MinIO.

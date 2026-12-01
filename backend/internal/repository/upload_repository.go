@@ -97,25 +97,9 @@ func (r *UploadRepository) ListStaleActive(userID uint, inactiveBefore time.Time
 	return rows, err
 }
 
-// ListActiveWithoutParts returns active sessions that never uploaded a part (failed client-side).
-func (r *UploadRepository) ListActiveWithoutParts(userID uint, limit int) ([]models.UploadSession, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	var rows []models.UploadSession
-	err := r.db.Table("upload_sessions").
-		Select("upload_sessions.*").
-		Joins(`LEFT JOIN upload_parts ON upload_parts.session_id = upload_sessions.id`).
-		Where(
-			"upload_sessions.user_id = ? AND upload_sessions.status IN ? AND upload_parts.id IS NULL",
-			userID,
-			[]string{models.UploadStatusPending, models.UploadStatusUploading, models.UploadStatusCompleting},
-		).
-		Group("upload_sessions.id").
-		Order("upload_sessions.created_at ASC").
-		Limit(limit).
-		Find(&rows).Error
-	return rows, err
+// Touch records client activity so that a running transfer is never seen as abandoned.
+func (r *UploadRepository) Touch(id uuid.UUID) error {
+	return r.db.Model(&models.UploadSession{}).Where("id = ?", id).UpdateColumn("updated_at", time.Now()).Error
 }
 
 func (r *UploadRepository) ListExpired(before time.Time, limit int) ([]models.UploadSession, error) {

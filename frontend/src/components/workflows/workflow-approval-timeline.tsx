@@ -1,17 +1,19 @@
 "use client";
 
-import { CheckCircle, XCircle, Clock } from "@phosphor-icons/react";
+import {
+  ArrowUUpLeft,
+  CheckCircle,
+  Clock,
+  ShieldCheck,
+  UserSwitch,
+  XCircle,
+} from "@phosphor-icons/react";
+import { DECISION_LABELS, consultationLabel } from "@/lib/workflow-labels";
 import type { WorkflowApprovalRecord } from "@/types/workflows";
 import { cn } from "@/lib/utils";
 
 type WorkflowApprovalTimelineProps = {
   approvals: WorkflowApprovalRecord[];
-};
-
-const DECISION_LABELS: Record<string, string> = {
-  APPROUVE: "Approuve",
-  REJETE: "Rejete",
-  ANNULE: "Annule",
 };
 
 function decisionMeta(decision: string) {
@@ -37,6 +39,18 @@ function decisionMeta(decision: string) {
       ),
       ring: "ring-destructive/30 bg-destructive-soft",
       badge: "bg-destructive-soft text-destructive-soft-foreground",
+    };
+  }
+  if (decision === "RENVOYE") {
+    return {
+      icon: (
+        <ArrowUUpLeft
+          className="h-[1.125rem] w-[1.125rem] text-warning-soft-foreground"
+          weight="bold"
+        />
+      ),
+      ring: "ring-warning/40 bg-warning-soft",
+      badge: "bg-warning-soft text-warning-soft-foreground",
     };
   }
   return {
@@ -101,6 +115,11 @@ export function WorkflowApprovalTimeline({
                   {a.approver_email}
                 </p>
               )}
+              {a.on_behalf_of_id != null && (
+                <p className="flex items-center gap-1.5 text-xs text-info-soft-foreground">
+                  <UserSwitch className="h-3.5 w-3.5" /> Décision prise par délégation
+                </p>
+              )}
               {a.commentaire && (
                 <p className="text-sm leading-relaxed text-foreground">
                   {a.commentaire}
@@ -108,7 +127,20 @@ export function WorkflowApprovalTimeline({
               )}
               <p className="text-xs font-medium text-muted-foreground">
                 {new Date(a.date).toLocaleString("fr-FR")}
+                {a.round && a.round > 1 ? ` · tour ${a.round}` : ""}
               </p>
+              {a.attested && (
+                <p
+                  className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground"
+                  title={a.content_sha256 ? `SHA-256 : ${a.content_sha256}` : undefined}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-primary" weight="fill" />
+                  Attestation de lecture
+                  {a.consulted_kind ? ` · ${consultationLabel(a.consulted_kind)}` : ""}
+                  {a.document_version ? ` · v${a.document_version}` : ""}
+                  {a.content_sha256 ? ` · ${a.content_sha256.slice(0, 10)}…` : ""}
+                </p>
+              )}
             </div>
           </li>
         );

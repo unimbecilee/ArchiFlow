@@ -31,6 +31,7 @@ type LoginResponse struct {
 	Token        PublicTokenResponse `json:"token"`
 	RefreshToken string              `json:"-"` // HttpOnly cookie only
 	MFARequired  bool                `json:"mfa_required,omitempty"`
+	MFAToken     string              `json:"mfa_token,omitempty"`
 }
 
 // Refresh
@@ -51,21 +52,20 @@ type PublicTokenResponse struct {
 
 // User
 type UserResponse struct {
-	ID          uint       `json:"id"`
-	Email       string     `json:"email"`
-	FirstName   string     `json:"first_name"`
-	LastName    string     `json:"last_name"`
-	Role        string     `json:"role"`
-	AvatarURL   string     `json:"avatar_url"`
-	Department     string     `json:"department,omitempty"`
-	ClearanceLevel string     `json:"clearance_level,omitempty"`
-	SftpEnabled        bool       `json:"sftp_enabled"`
-	SftpMode           string     `json:"sftp_mode"`
-	IsActive           bool       `json:"is_active"`
-	MustChangePassword bool       `json:"must_change_password"`
-	PydioLinked        bool       `json:"pydio_linked,omitempty"`
-	LastLoginAt        *time.Time `json:"last_login_at"`
-	CreatedAt          time.Time  `json:"created_at"`
+	ID                 uint                    `json:"id"`
+	Email              string                  `json:"email"`
+	FirstName          string                  `json:"first_name"`
+	LastName           string                  `json:"last_name"`
+	Role               string                  `json:"role"`
+	AvatarURL          string                  `json:"avatar_url"`
+	Department         string                  `json:"department,omitempty"`
+	ClearanceLevel     string                  `json:"clearance_level,omitempty"`
+	SftpEnabled        bool                    `json:"sftp_enabled"`
+	SftpMode           string                  `json:"sftp_mode"`
+	IsActive           bool                    `json:"is_active"`
+	MustChangePassword bool                    `json:"must_change_password"`
+	LastLoginAt        *time.Time              `json:"last_login_at"`
+	CreatedAt          time.Time               `json:"created_at"`
 	Capabilities       models.RoleCapabilities `json:"capabilities"`
 }
 
@@ -95,9 +95,9 @@ type ResetPasswordRequest struct {
 
 // MFA
 type MFAInitiateResponse struct {
-	Secret      string `json:"secret"`
-	QRCodeURL   string `json:"qr_code_url"`
-	Issuer      string `json:"issuer"`
+	Secret    string `json:"secret"`
+	QRCodeURL string `json:"qr_code_url"`
+	Issuer    string `json:"issuer"`
 }
 
 type MFAConfirmRequest struct {
@@ -108,6 +108,8 @@ type MFAConfirmRequest struct {
 type MFAVerifyRequest struct {
 	Email string `json:"email" validate:"required,email"`
 	Code  string `json:"code" validate:"required,min=6,max=16"`
+	// MFAToken est délivré par /auth/login après vérification du mot de passe.
+	MFAToken string `json:"mfa_token" validate:"required"`
 }
 
 type MFADisableRequest struct {

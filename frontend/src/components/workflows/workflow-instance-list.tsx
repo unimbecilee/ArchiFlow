@@ -24,15 +24,17 @@ type Props = {
 function statusBadge(statut: string) {
   const colors: Record<string, string> = {
     EN_COURS: "bg-warning-soft text-warning-soft-foreground",
+    A_CORRIGER: "bg-warning-soft text-warning-soft-foreground",
     APPROUVE: "bg-primary/15 text-accent-soft-foreground",
     REJETE: "bg-destructive-soft text-destructive-soft-foreground",
     ANNULE: "bg-muted text-muted-foreground",
   };
   const labels: Record<string, string> = {
     EN_COURS: "En cours",
-    APPROUVE: "Approuve",
-    REJETE: "Rejete",
-    ANNULE: "Annule",
+    A_CORRIGER: "À corriger",
+    APPROUVE: "Approuvé",
+    REJETE: "Rejeté",
+    ANNULE: "Annulé",
   };
   return (
     <span
@@ -154,10 +156,22 @@ export function WorkflowInstanceList({
                 )}
                 <p className="text-sm text-muted-foreground">
                   {item.workflow_nom} · {item.etape_courante_nom || "—"}
+                  {item.round && item.round > 1 ? ` · tour ${item.round}` : ""}
                 </p>
                 {mode === "progress" && item.en_attente_label && (
                   <p className="text-sm text-warning-soft-foreground">
                     En attente : {item.en_attente_label}
+                  </p>
+                )}
+                {mode === "progress" && (item.statut || item.status) === "A_CORRIGER" && (
+                  <p className="text-sm text-warning-soft-foreground">
+                    Correction demandée : importez une nouvelle version puis reprenez la validation
+                    depuis la fiche du document.
+                  </p>
+                )}
+                {mode === "progress" && item.en_retard && (
+                  <p className="text-sm font-medium text-destructive-soft-foreground">
+                    Délai dépassé{item.escalated_at ? " — escalade envoyée" : ""}
                   </p>
                 )}
                 {mode === "progress" && daysWaiting !== null && (

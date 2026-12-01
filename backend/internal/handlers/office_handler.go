@@ -31,8 +31,11 @@ func (h *OfficeHandler) EditorConfig(c echo.Context) error {
 		return err
 	}
 	email, _ := emailFromContext(c)
-	cfg, err := h.office.GetEditorConfig(c.Request().Context(), id, userID, roleFromContext(c), email)
+	cfg, err := h.office.GetEditorConfig(c.Request().Context(), id, userID, roleFromContext(c), email, c.QueryParam("mode") == "view", queryUint(c, "version"))
 	if err != nil {
+		if le, ok := services.IsEditLock(err); ok {
+			return editLockResponse(c, le)
+		}
 		return c.JSON(http.StatusForbidden, map[string]any{"success": false, "error": err.Error()})
 	}
 	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": cfg})
@@ -145,4 +148,51 @@ func (h *OfficeHandler) WopiPutFile(c echo.Context) error {
 	}
 	logAudit(h.audit, newAuditEvent(c, "office.wopi_put", "document", strconv.FormatUint(uint64(id), 10)))
 	return c.JSON(http.StatusOK, map[string]any{})
+}
+
+func queryUint(c echo.Context, name string) uint {
+	n, err := strconv.ParseUint(c.QueryParam(name), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return uint(n)
+}
+
+// WopiVersionCheckFileInfo GET /api/wopi/versions/:vid
+func (h *OfficeHandler) WopiVersionCheckFileInfo(c echo.Context) error {
+	id, err := parseUintParam(c, "vid")
+	if err != nil {
+		return err
+	}
+	token, err := requireQueryParam(c, "access_token")
+	if err != nil {
+		return err
+	}
+	info, err := h.office.WopiVersionCheckFileInfo(c.Request().Context(), id, token)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]any{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, info)
+}
+
+// WopiVersionGetFile GET /api/wopi/versions/:vid/contents
+func (h *OfficeHandler) WopiVersionGetFile(c echo.Context) error {
+	id, err := parseUintParam(c, "vid")
+	if err != nil {
+		return err
+	}
+	token, err := requireQueryParam(c, "access_token")
+	if err != nil {
+		return err
+	}
+	rc, mime, size, err := h.office.WopiVersionGetFile(c.Request().Context(), id, token)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]any{"error": err.Error()})
+	}
+	defer rc.Close()
+	if size > 0 {
+		c.Response().Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
+	logAudit(h.audit, newAuditEvent(c, "office.wopi_get_version", "document_version", strconv.FormatUint(uint64(id), 10)))
+	return c.Stream(http.StatusOK, mime, rc)
 }

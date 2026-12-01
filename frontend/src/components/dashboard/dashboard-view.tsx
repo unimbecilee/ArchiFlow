@@ -12,6 +12,8 @@ import {
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { DocumentActionsMenu } from "@/components/documents/document-actions-menu";
 import { useAuthStore } from "@/store/auth-store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +31,7 @@ type DashboardViewProps = {
   };
   pendingItems?: Array<{
     id: string;
+    documentId: number;
     title: string;
     type: string;
     updatedAt: string;
@@ -51,6 +54,7 @@ export function DashboardView({
   loading = false,
 }: DashboardViewProps) {
   const { user } = useAuthStore();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<
     "all" | "pending" | "shared" | "recent"
   >("all");
@@ -311,7 +315,7 @@ export function DashboardView({
                         >
                           <td className="px-4 py-2.5 align-middle text-foreground">
                             <Link
-                              href={`/documents/${item.id}`}
+                              href={`/workflows/instances/${item.id}`}
                               className="font-medium hover:text-primary"
                             >
                               {item.title}
@@ -369,6 +373,9 @@ export function DashboardView({
                     <th className="sticky left-0 z-10 border-b border-border bg-card/95 px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground backdrop-blur">
                       Mis à jour
                     </th>
+                    <th className="w-12 border-b border-border bg-card/95">
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -397,6 +404,21 @@ export function DashboardView({
                       </td>
                       <td className="px-4 py-2.5 align-middle text-right text-muted-foreground tnum">
                         {formatDate(doc.updated_at)}
+                      </td>
+                      <td className="px-2 py-1 align-middle">
+                        <DocumentActionsMenu
+                          doc={{
+                            id: Number(doc.id),
+                            titre: doc.titre,
+                            file_name: doc.file_name,
+                            mime_type: doc.mime_type,
+                            date_creation: doc.updated_at,
+                            taille: 0,
+                          }}
+                          onChanged={() =>
+                            void queryClient.invalidateQueries()
+                          }
+                        />
                       </td>
                     </tr>
                   ))}

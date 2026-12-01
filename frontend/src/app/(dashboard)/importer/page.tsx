@@ -275,7 +275,7 @@ function ImporterForm() {
 
       <PagePanel
         title="Import par lot"
-        subtitle={`Jusqu'à ${MAX_IMPORT_FILES} fichiers · tous types · ${MAX_IMPORT_FILE_MB} Mo (HTTP) ou ${MAX_RESUMABLE_FILE_GB} Go (MPU).`}
+        subtitle={`Jusqu'à ${MAX_IMPORT_FILES} fichiers · tous types · jusqu'à ${MAX_RESUMABLE_FILE_GB / 1024} To par fichier, avec reprise au-delà de ${MAX_IMPORT_FILE_MB} Mo.`}
       >
         <form onSubmit={handleSubmit} className="space-y-6">
           <UploadRouteBanner files={queue.map((q) => q.file)} />

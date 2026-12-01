@@ -19,6 +19,7 @@ import (
 )
 
 type OfficeService struct {
+	edits    *EditSessionService
 	collab   *CollaborationService
 	userRepo repository.UserRepository
 	policy   *PolicyService
@@ -78,10 +79,12 @@ func (s *OfficeService) GetEditorConfig(
 	ctx context.Context,
 	docID, userID uint,
 	role, userName string,
+	viewOnly bool,
+	versionID uint,
 ) (*OfficeEditorConfig, error) {
 	// Collabora prioritaire si active, sinon OnlyOffice.
 	if CollaboraEnabled() {
-		return s.GetCollaboraEditorConfig(ctx, docID, userID, role, userName)
+		return s.GetCollaboraEditorConfig(ctx, docID, userID, role, userName, viewOnly, versionID)
 	}
 	if !OfficeEnabled() {
 		return &OfficeEditorConfig{Enabled: false, Reason: "Editeur bureautique desactive (Collabora ou OnlyOffice)"}, nil
@@ -115,7 +118,7 @@ func (s *OfficeService) GetEditorConfig(
 		(doc.LockedByID == nil || *doc.LockedByID == userID || models.RoleIsAdmin(role))
 
 	mode := "edit"
-	if !canWrite {
+	if !canWrite || viewOnly {
 		mode = "view"
 	}
 	if doc.Status == models.DocumentStatusValidation {
@@ -319,3 +322,6 @@ func (s *OfficeService) ProcessCallback(ctx context.Context, docID, userID uint,
 	_, err = s.collab.publishDocumentBytes(ctx, doc, docID, userID, data, doc.FileName, mime, "Edition OnlyOffice")
 	return err
 }
+
+// SetEditSessions branche le suivi de l'édition collaborative (verrou d'accès + une version par session).
+func (s *OfficeService) SetEditSessions(e *EditSessionService) { s.edits = e }

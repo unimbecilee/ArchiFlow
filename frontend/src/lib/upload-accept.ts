@@ -1,12 +1,12 @@
-/** Tous types de fichiers sauf executables/scripts (aligne backend blocklist). */
-import { MAX_CONTENT_LENGTH } from "@/lib/upload-limits";
+/** Tous les types de fichiers sont acceptés. */
+import { RESUMABLE_UPLOAD_THRESHOLD_BYTES } from "@/lib/upload-limits";
 
 export const IMPORT_ACCEPT = "*/*";
 
 export const MAX_IMPORT_FILES = 500;
-/** Limite upload HTTP classique (FormData) — MAX_CONTENT_LENGTH. */
-export const MAX_IMPORT_FILE_MB = MAX_CONTENT_LENGTH / (1024 * 1024);
-export const MAX_IMPORT_FILE_BYTES = MAX_CONTENT_LENGTH;
+/** Seuil en dessous duquel un fichier part en HTTP classique (FormData). */
+export const MAX_IMPORT_FILE_BYTES = RESUMABLE_UPLOAD_THRESHOLD_BYTES;
+export const MAX_IMPORT_FILE_MB = MAX_IMPORT_FILE_BYTES / (1024 * 1024);
 
 /** Extension File avec chemin relatif (import dossier). */
 export type FileWithPath = File & { webkitRelativePath?: string };

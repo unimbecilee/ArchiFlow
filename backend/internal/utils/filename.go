@@ -54,10 +54,28 @@ func ContentDispositionInline(filename string) string {
 	return mime.FormatMediaType("inline", map[string]string{"filename": fn})
 }
 
-// ApplyPreviewSecurityHeaders mitigates XSS when serving HTML/SVG inline previews.
+// SafeInlineContentType neutralise les types que le navigateur exécuterait :
+// ils sont restitués comme texte brut.
+func SafeInlineContentType(mimeType string) string {
+	m := strings.ToLower(strings.TrimSpace(mimeType))
+	if i := strings.Index(m, ";"); i >= 0 {
+		m = strings.TrimSpace(m[:i])
+	}
+	if m == "image/svg+xml" {
+		return m // affiché comme image, isolé par la CSP sandbox
+	}
+	if strings.Contains(m, "html") || strings.Contains(m, "javascript") ||
+		strings.Contains(m, "ecmascript") || strings.HasSuffix(m, "/xml") || strings.HasSuffix(m, "+xml") {
+		return "text/plain; charset=utf-8"
+	}
+	return mimeType
+}
+
+// ApplyPreviewSecurityHeaders mitigates XSS when serving user content inline.
+// Les PDF sont exclus de la CSP sandbox, qui désactive la visionneuse intégrée.
 func ApplyPreviewSecurityHeaders(h http.Header, mime string) {
-	if strings.HasPrefix(mime, "text/html") || mime == "image/svg+xml" {
-		h.Set("Content-Security-Policy", "sandbox")
-		h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if !strings.HasPrefix(strings.ToLower(mime), "application/pdf") {
+		h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'")
 	}
 }

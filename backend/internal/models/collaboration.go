@@ -35,8 +35,11 @@ type DocumentComment struct {
 	Content    string    `gorm:"type:text;not null" json:"content"`
 	AuthorID   uint      `gorm:"index;not null" json:"author_id"`
 	ParentID   *uint     `gorm:"index" json:"parent_id,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	// Kind : vide pour un message libre ; « approve », « reject » ou « return » pour la décision
+	// d'un approbateur (copiée dans la discussion, non supprimable).
+	Kind      string    `gorm:"size:16" json:"kind,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	Author *User `gorm:"foreignKey:AuthorID" json:"author,omitempty"`
 }

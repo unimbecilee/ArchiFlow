@@ -149,43 +149,42 @@ export function AccessPoliciesSettings() {
           ) : (
             <ul className="divide-y divide-border">
               {rows.map((p) => (
-                <li key={p.id}>
+                <li
+                  key={p.id}
+                  className={`flex items-start gap-3 py-4 transition-colors ${
+                    editId === p.id
+                      ? "bg-accent-soft/60 -mx-2 rounded-xl px-2"
+                      : "hover:bg-muted/60"
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => startEdit(p)}
-                    className={`flex w-full flex-col gap-2 py-4 text-left transition-colors sm:flex-row sm:items-start sm:justify-between ${
-                      editId === p.id
-                        ? "bg-accent-soft/60 -mx-2 rounded-xl px-2"
-                        : "hover:bg-muted/60"
-                    }`}
+                    className="min-w-0 flex-1 space-y-1 text-left"
                   >
-                    <div className="min-w-0 space-y-1">
-                      <p className="font-medium text-foreground">
-                        {p.name}{" "}
-                        <span className="font-mono text-xs text-muted-foreground">
-                          p{p.priority} · {p.effect} ·{" "}
-                          {p.active ? "active" : "inactive"}
-                        </span>
+                    <p className="font-medium text-foreground">
+                      {p.name}{" "}
+                      <span className="font-mono text-xs text-muted-foreground">
+                        p{p.priority} · {p.effect} ·{" "}
+                        {p.active ? "active" : "inactive"}
+                      </span>
+                    </p>
+                    {p.condition && (
+                      <p className="line-clamp-2 font-mono text-xs text-muted-foreground">
+                        {p.condition}
                       </p>
-                      {p.condition && (
-                        <p className="line-clamp-2 font-mono text-xs text-muted-foreground">
-                          {p.condition}
-                        </p>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="shrink-0"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDelete(p.id);
-                      }}
-                    >
-                      <Trash className="h-4 w-4" />
-                    </Button>
+                    )}
                   </button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    aria-label={`Supprimer ${p.name}`}
+                    onClick={() => void handleDelete(p.id)}
+                  >
+                    <Trash className="h-4 w-4" />
+                  </Button>
                 </li>
               ))}
             </ul>

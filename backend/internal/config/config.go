@@ -9,21 +9,17 @@ import (
 )
 
 type Config struct {
-	DatabaseURL        string
-	MinioEndpoint      string
-	MinioAccessKey     string
-	MinioSecretKey     string
-	MinioUseSSL        bool
-	MinioArchivesBucket  string
+	DatabaseURL          string
+	MinioEndpoint        string
+	MinioAccessKey       string
+	MinioSecretKey       string
+	MinioUseSSL          bool
 	MinioDocumentsBucket string
 	MinioSFTPInboxBucket string
 	JWTSecret            string
 	JWTRefreshSecret     string
 	ServerPort           string
 	Environment          string
-	PydioCellsURL        string
-	PydioWebdavURL       string
-	PydioAPIToken        string
 }
 
 func Load() (*Config, error) {
@@ -37,16 +33,12 @@ func Load() (*Config, error) {
 		MinioAccessKey:       getEnv("MINIO_ACCESS_KEY", ""),
 		MinioSecretKey:       getEnv("MINIO_SECRET_KEY", ""),
 		MinioUseSSL:          getEnv("MINIO_USE_SSL", "false") == "true",
-		MinioArchivesBucket:  getEnv("MINIO_ARCHIVES_BUCKET", "archives-requests"),
 		MinioDocumentsBucket: getEnv("MINIO_DOCUMENTS_BUCKET", "archiflow-documents"),
 		MinioSFTPInboxBucket: getEnv("MINIO_SFTP_INBOX_BUCKET", "archiflow-sftp-inbox"),
 		JWTSecret:            getEnv("JWT_SECRET", ""),
 		JWTRefreshSecret:     getEnv("JWT_REFRESH_SECRET", ""),
 		ServerPort:           getEnv("SERVER_PORT", "5000"),
 		Environment:          getEnv("ENVIRONMENT", "development"),
-		PydioCellsURL:        getEnv("PYDIO_CELLS_URL", "http://localhost:4001"),
-		PydioWebdavURL:       getEnv("PYDIO_WEBDAV_URL", "http://localhost:4001/dav"),
-		PydioAPIToken:        getEnv("PYDIO_API_TOKEN", ""),
 	}
 
 	if err := cfg.validate(); err != nil {

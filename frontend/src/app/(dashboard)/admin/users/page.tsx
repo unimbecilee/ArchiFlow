@@ -31,6 +31,7 @@ import { deleteUser, listUsers, patchUser } from "@/services/admin.service";
 import { ROLE_LABELS, type PlatformRole } from "@/lib/roles";
 import { useConfirm } from "@/components/feedback/confirm-provider";
 import { toast } from "sonner";
+import { getApiErrorMessage } from "@/lib/api-error";
 
 function RoleBadge({ role }: { role: string }) {
   const colors: Record<string, string> = {
@@ -101,7 +102,12 @@ export default function AdminUsersPage() {
         icon: <Prohibit className="h-4 w-4" />,
         hidden: (u) => !u.is_active || u.id === user?.id,
         onClick: async (u) => {
-          await patchUser(u.id, { is_active: false });
+          try {
+            await patchUser(u.id, { is_active: false });
+            toast.success("Compte désactivé");
+          } catch (e: unknown) {
+            toast.error(getApiErrorMessage(e, "Désactivation impossible"));
+          }
           await load();
         },
       },
@@ -111,7 +117,12 @@ export default function AdminUsersPage() {
         icon: <CheckCircle className="h-4 w-4" />,
         hidden: (u) => u.is_active,
         onClick: async (u) => {
-          await patchUser(u.id, { is_active: true });
+          try {
+            await patchUser(u.id, { is_active: true });
+            toast.success("Compte réactivé");
+          } catch (e: unknown) {
+            toast.error(getApiErrorMessage(e, "Réactivation impossible"));
+          }
           await load();
         },
       },
@@ -132,12 +143,15 @@ export default function AdminUsersPage() {
           ) {
             return;
           }
+          const progress = toast.loading("Suppression en cours…");
           try {
             await deleteUser(u.id);
-            toast.success("Utilisateur supprime");
+            toast.success("Utilisateur supprime", { id: progress });
             await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
-          } catch {
-            toast.error("Suppression impossible");
+          } catch (e: unknown) {
+            toast.error(getApiErrorMessage(e, "Suppression impossible"), {
+              id: progress,
+            });
           }
         },
       },
@@ -166,10 +180,14 @@ export default function AdminUsersPage() {
           ) {
             return;
           }
-          await Promise.all(
-            targets.map((u) => patchUser(u.id, { is_active: false })),
-          );
-          toast.success(`${targets.length} compte(s) desactive(s)`);
+          try {
+            await Promise.all(
+              targets.map((u) => patchUser(u.id, { is_active: false })),
+            );
+            toast.success(`${targets.length} compte(s) desactive(s)`);
+          } catch (e: unknown) {
+            toast.error(getApiErrorMessage(e, "Désactivation impossible"));
+          }
           await load();
         },
       },
@@ -192,12 +210,17 @@ export default function AdminUsersPage() {
           ) {
             return;
           }
+          const progress = toast.loading("Suppression en cours…");
           try {
             await Promise.all(targets.map((u) => deleteUser(u.id)));
-            toast.success(`${targets.length} utilisateur(s) supprime(s)`);
+            toast.success(`${targets.length} utilisateur(s) supprime(s)`, {
+              id: progress,
+            });
             await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
           } catch {
-            toast.error("Suppression impossible pour au moins un compte");
+            toast.error("Suppression impossible pour au moins un compte", {
+              id: progress,
+            });
             await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
           }
         },
@@ -291,18 +314,6 @@ export default function AdminUsersPage() {
                 id: "role",
                 header: "Role",
                 cell: (u) => <RoleBadge role={u.role} />,
-              },
-              {
-                id: "archi-plus",
-                header: "ArchiFlow +",
-                hideOnMobile: true,
-                cell: (u) => (
-                  <span
-                    className={`text-xs font-medium ${u.pydio_linked ? "text-accent-soft-foreground" : "text-muted-foreground"}`}
-                  >
-                    {u.pydio_linked ? "Lie" : "—"}
-                  </span>
-                ),
               },
               {
                 id: "active",

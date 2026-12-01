@@ -13,23 +13,21 @@ import (
 )
 
 type AdminService struct {
-	users     repository.UserRepository
-	pydioSync *UserPydioSync
-	sftpSync  *UserSftpGoSync
-	email     *EmailService
-	sessions  *SessionService
-	policy    *PolicyService
+	users    repository.UserRepository
+	sftpSync *UserSftpGoSync
+	email    *EmailService
+	sessions *SessionService
+	policy   *PolicyService
 }
 
 func NewAdminService(
 	users repository.UserRepository,
-	pydioSync *UserPydioSync,
 	sftpSync *UserSftpGoSync,
 	email *EmailService,
 	sessions *SessionService,
 	policy *PolicyService,
 ) *AdminService {
-	return &AdminService{users: users, pydioSync: pydioSync, sftpSync: sftpSync, email: email, sessions: sessions, policy: policy}
+	return &AdminService{users: users, sftpSync: sftpSync, email: email, sessions: sessions, policy: policy}
 }
 
 func (s *AdminService) ListUsers(limit, offset int) ([]models.User, error) {
@@ -83,12 +81,6 @@ func (s *AdminService) CreateUser(req dto.AdminCreateUserRequest) (*dto.AdminCre
 	}
 
 	ctx := context.Background()
-	if s.pydioSync != nil {
-		if err := s.pydioSync.ProvisionOnCreate(ctx, user, tempPassword); err != nil {
-			s.pydioSync.RollbackCreate(ctx, user.Email, user.ID)
-			return nil, errors.New("failed to create pydio account: " + err.Error())
-		}
-	}
 	if s.sftpSync != nil && user.SftpEnabled {
 		_ = s.sftpSync.ProvisionOnCreate(ctx, user, tempPassword)
 	}
@@ -97,16 +89,9 @@ func (s *AdminService) CreateUser(req dto.AdminCreateUserRequest) (*dto.AdminCre
 	if loginURL == "" {
 		loginURL = "http://localhost:3000/login"
 	}
-	emailSent := false
-	if s.email != nil && s.email.Enabled() {
-		emailSent = true
-		to, fn, pwd, url := email, user.FirstName, tempPassword, loginURL
-		go func() {
-			if !s.email.SendWelcomeCredentials(to, fn, pwd, url) {
-				// log only — user already created
-			}
-		}()
-	}
+	// Envoi attendu (borné dans le temps) : l'administrateur doit savoir si l'e-mail est parti.
+	emailSent := s.email != nil && s.email.Enabled() &&
+		s.email.SendWelcomeCredentials(email, user.FirstName, tempPassword, AppURL("/login"))
 
 	u, _ := s.users.GetByID(user.ID)
 	resp := &dto.AdminCreateUserResponse{
@@ -183,17 +168,18 @@ func (s *AdminService) UpdateUserLegacy(id uint, role *string, active *bool) (*m
 }
 
 func (s *AdminService) ResendCredentials(id uint) (*dto.AdminUserActionResponse, error) {
-	return s.issueTempPassword(id, true)
+	return s.issueTempPassword(id)
 }
 
-func (s *AdminService) SyncPydio(id uint) (*dto.AdminUserActionResponse, error) {
-	return s.issueTempPassword(id, false)
-}
-
-func (s *AdminService) issueTempPassword(id uint, sendEmail bool) (*dto.AdminUserActionResponse, error) {
+// issueTempPassword remplace le mot de passe par un mot de passe temporaire envoyé par e-mail.
+// Tant que l'e-mail n'est pas parti, rien n'est modifié : l'utilisateur ne peut pas être enfermé dehors.
+func (s *AdminService) issueTempPassword(id uint) (*dto.AdminUserActionResponse, error) {
 	u, err := s.users.GetByID(id)
 	if err != nil {
 		return nil, errors.New("user not found")
+	}
+	if s.email == nil || !s.email.Enabled() {
+		return nil, errors.New("envoi d'e-mails non configuré (SMTP) : le mot de passe n'a pas été modifié")
 	}
 	tempPassword, err := utils.GenerateRandomPassword(14)
 	if err != nil {
@@ -203,11 +189,8 @@ func (s *AdminService) issueTempPassword(id uint, sendEmail bool) (*dto.AdminUse
 	if err != nil {
 		return nil, errors.New("failed to hash password")
 	}
-	ctx := context.Background()
-	if s.pydioSync != nil {
-		if err := s.pydioSync.SyncAccount(ctx, u, tempPassword); err != nil {
-			return nil, errors.New("failed to sync pydio account: " + err.Error())
-		}
+	if !s.email.SendWelcomeCredentials(u.Email, u.FirstName, tempPassword, AppURL("/login")) {
+		return nil, errors.New("l'e-mail n'a pas pu être envoyé : le mot de passe n'a pas été modifié")
 	}
 	u, _ = s.users.GetByID(id)
 	u.PasswordHash = hash
@@ -219,23 +202,10 @@ func (s *AdminService) issueTempPassword(id uint, sendEmail bool) (*dto.AdminUse
 		return nil, errors.New("failed to invalidate sessions")
 	}
 
-	emailSent := false
-	if sendEmail && s.email != nil && s.email.Enabled() {
-		emailSent = true
-		loginURL := os.Getenv("FRONTEND_URL")
-		if loginURL == "" {
-			loginURL = "http://localhost:3000/login"
-		}
-		to, fn, pwd, url := u.Email, u.FirstName, tempPassword, loginURL
-		go func() {
-			_ = s.email.SendWelcomeCredentials(to, fn, pwd, url)
-		}()
-	}
-
 	updated, _ := s.users.GetByID(id)
 	return &dto.AdminUserActionResponse{
 		User:      *toAdminUserDetail(updated),
-		EmailSent: emailSent,
+		EmailSent: true,
 	}, nil
 }
 
@@ -246,7 +216,6 @@ func toAdminUserDetail(u *models.User) *dto.AdminUserDetailResponse {
 	resp := toUserResponse(u)
 	return &dto.AdminUserDetailResponse{
 		UserResponse: resp,
-		PydioUserID:  u.PydioUserID,
 	}
 }
 
@@ -254,11 +223,6 @@ func (s *AdminService) DeleteUser(id uint) error {
 	u, err := s.users.GetByID(id)
 	if err != nil {
 		return errors.New("user not found")
-	}
-	if s.pydioSync != nil {
-		if err := s.pydioSync.DeleteExternal(context.Background(), u.Email); err != nil {
-			return err
-		}
 	}
 	if s.sftpSync != nil {
 		_ = s.sftpSync.DeleteExternal(context.Background(), u.Email)

@@ -10,21 +10,21 @@ import (
 )
 
 type CircuitBreakerConfig struct {
-	Name         string
-	Timeout      time.Duration
-	MaxRequests  uint32
-	Interval     time.Duration
-	ReadyToTrip  func(counts gobreaker.Counts) bool
+	Name          string
+	Timeout       time.Duration
+	MaxRequests   uint32
+	Interval      time.Duration
+	ReadyToTrip   func(counts gobreaker.Counts) bool
 	OnStateChange func(name string, from gobreaker.State, to gobreaker.State)
 }
 
 func CircuitBreaker(cfg CircuitBreakerConfig) echo.MiddlewareFunc {
 	cbSettings := gobreaker.Settings{
-		Name:        cfg.Name,
-		Timeout:     cfg.Timeout,
-		MaxRequests: cfg.MaxRequests,
-		Interval:    cfg.Interval,
-		ReadyToTrip: cfg.ReadyToTrip,
+		Name:          cfg.Name,
+		Timeout:       cfg.Timeout,
+		MaxRequests:   cfg.MaxRequests,
+		Interval:      cfg.Interval,
+		ReadyToTrip:   cfg.ReadyToTrip,
 		OnStateChange: cfg.OnStateChange,
 	}
 
@@ -95,14 +95,5 @@ func SMTPICircuitBreaker() echo.MiddlewareFunc {
 		Timeout:     60 * time.Second,
 		MaxRequests: 1,
 		Interval:    30 * time.Second,
-	})
-}
-
-func PydioCircuitBreaker() echo.MiddlewareFunc {
-	return CircuitBreaker(CircuitBreakerConfig{
-		Name:        "pydio",
-		Timeout:     30 * time.Second,
-		MaxRequests: 3,
-		Interval:    10 * time.Second,
 	})
 }

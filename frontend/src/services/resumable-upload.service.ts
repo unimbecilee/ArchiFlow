@@ -1,6 +1,8 @@
 import api from "@/lib/api";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
+  MAX_CONTENT_LENGTH,
+  MAX_PART_TRANSFERS,
   MAX_RESUMABLE_FILE_BYTES,
   MAX_RESUMABLE_FILE_GB,
   MAX_RESUMABLE_PARALLEL_PARTS,
@@ -14,14 +16,13 @@ import {
 } from "@/lib/upload-indexeddb";
 import type { Document } from "@/types/documents";
 
-/** Classic multipart ceiling (Flask-style MAX_CONTENT_LENGTH). */
-const MAX_CONTENT_LENGTH = 20 * 1024 * 1024;
-
 export type ResumableUploadMeta = {
   title?: string;
   description?: string;
   category?: string;
   folder_id?: number | null;
+  /** Ajoute une version à ce document au lieu d'en créer un. */
+  document_id?: number;
 };
 
 export type ResumableProgress = {
@@ -80,7 +81,7 @@ function isRetryableApiStatus(status: number | undefined): boolean {
   return status === 429 || (status !== undefined && status >= 500);
 }
 
-async function withApiRetry<T>(
+export async function withApiRetry<T>(
   fn: () => Promise<T>,
   maxAttempts = 6,
 ): Promise<T> {
@@ -103,31 +104,63 @@ async function withApiRetry<T>(
   throw new Error("Requete echouee");
 }
 
-async function putPartWithRetry(
+/** Sémaphore partagé par tous les fichiers en cours d'envoi. */
+let activeTransfers = 0;
+const waiting: Array<() => void> = [];
+
+async function withTransferSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeTransfers >= MAX_PART_TRANSFERS) {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  } else {
+    activeTransfers++;
+  }
+  try {
+    return await fn();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else activeTransfers--;
+  }
+}
+
+/** PUT d'une part ; XMLHttpRequest fournit la progression octet par octet. */
+function putPart(
   url: string,
   blob: Blob,
-  contentType: string,
-  maxAttempts = 5,
+  onBytes: (loaded: number) => void,
+  signal: AbortSignal,
 ): Promise<string> {
-  let delay = 1000;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const res = await fetch(url, {
-      method: "PUT",
-      body: blob,
-      headers: { "Content-Type": contentType || "application/octet-stream" },
-    });
-    if (res.ok) {
-      const etag = res.headers.get("ETag") ?? res.headers.get("etag");
-      if (!etag) throw new Error("ETag manquant apres upload part");
-      return normalizeEtag(etag);
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
     }
-    if (attempt === maxAttempts) {
-      throw new Error(`Echec upload part (${res.status})`);
-    }
-    await sleep(delay);
-    delay = Math.min(delay * 2, 30000);
-  }
-  throw new Error("Echec upload part");
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    const done = () => signal.removeEventListener("abort", onAbort);
+    xhr.open("PUT", url);
+    xhr.upload.onprogress = (e) => onBytes(e.loaded);
+    xhr.onload = () => {
+      done();
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(`Echec upload part (${xhr.status})`));
+        return;
+      }
+      const etag = xhr.getResponseHeader("ETag");
+      if (!etag) reject(new Error("ETag manquant apres upload part"));
+      else resolve(normalizeEtag(etag));
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new Error("Connexion au stockage impossible"));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort);
+    xhr.send(blob);
+  });
 }
 
 export async function putFileResumable(
@@ -141,19 +174,28 @@ export async function putFileResumable(
       `Fichier trop volumineux (max ${MAX_RESUMABLE_FILE_GB} Go; classic MAX_CONTENT_LENGTH=${MAX_CONTENT_LENGTH})`,
     );
   }
-  const fingerprint = fileFingerprint(file);
+  const fingerprint =
+    fileFingerprint(file) + (meta.document_id ? `:v${meta.document_id}` : "");
   const fileSha = await sha256Hex(file);
   let sessionId: string | null = null;
 
+  // Arrête les autres parts dès qu'une part échoue définitivement.
+  const transfers = new AbortController();
+  const stop = () => transfers.abort();
+  signal?.addEventListener("abort", stop);
+
   try {
-    const initRes = await api.post<{ success: boolean; data: InitResponse }>(
+    let stored = await loadUploadSession(fingerprint).catch(() => null);
+    const initRes = await withApiRetry(() => api.post<{ success: boolean; data: InitResponse }>(
       "/api/upload/sessions",
       {
+        resume_session_id: stored?.sessionId,
         file_name: file.name,
         file_size: file.size,
         content_type: file.type || "application/octet-stream",
         file_sha256: fileSha || undefined,
         folder_id: meta.folder_id ?? undefined,
+        document_id: meta.document_id,
         title: meta.title,
         description: meta.description,
         category: meta.category,
@@ -162,13 +204,12 @@ export async function putFileResumable(
         maxContentLength: MAX_CONTENT_LENGTH,
         maxBodyLength: MAX_RESUMABLE_FILE_BYTES,
       },
-    );
+    ));
     const init = initRes.data.data;
     sessionId = init.session_id;
     const partSize = init.part_size;
     const totalParts = init.total_parts;
 
-    let stored = await loadUploadSession(fingerprint);
     if (!stored || stored.sessionId !== sessionId) {
       stored = {
         fingerprint,
@@ -182,16 +223,18 @@ export async function putFileResumable(
       };
     }
 
-    const completed = new Set<number>([
-      ...Object.keys(stored.parts).map(Number),
-      ...(init.completed_parts ?? []),
-    ]);
-
-    let bytesUploaded = 0;
-    for (const n of Array.from(completed)) {
-      bytesUploaded += stored.parts[n]?.size ?? partSize;
+    // Le stockage fait foi : seules les parts qu'il confirme sont sautées.
+    const completed = new Set<number>(init.completed_parts ?? []);
+    for (const n of Object.keys(stored.parts).map(Number)) {
+      if (!completed.has(n)) delete stored.parts[n];
     }
-    if (bytesUploaded > file.size) bytesUploaded = file.size;
+
+    const sizeOf = (n: number) =>
+      Math.min(n * partSize, file.size) - (n - 1) * partSize;
+    let confirmedBytes = 0;
+    for (const n of Array.from(completed)) confirmedBytes += sizeOf(n);
+    const inFlight = new Map<number, number>();
+    let bytesUploaded = confirmedBytes;
 
     const pending: number[] = [];
     for (let n = 1; n <= totalParts; n++) {
@@ -203,10 +246,14 @@ export async function putFileResumable(
     let lastBytes = bytesUploaded;
 
     const report = () => {
+      bytesUploaded = confirmedBytes;
+      inFlight.forEach((n) => (bytesUploaded += n));
       const now = Date.now();
       const elapsed = (now - lastProgressAt) / 1000;
       const delta = bytesUploaded - lastBytes;
-      const speedBps = elapsed > 0 ? delta / elapsed : 0;
+      const total = (now - startTime) / 1000;
+      const speedBps =
+        elapsed >= 0.5 ? delta / elapsed : total > 0 ? delta / total : 0;
       if (elapsed >= 0.5) {
         lastProgressAt = now;
         lastBytes = bytesUploaded;
@@ -227,38 +274,62 @@ export async function putFileResumable(
     report();
 
     const uploadOne = async (partNumber: number) => {
-      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      const urlRes = await withApiRetry(() =>
-        api.get<{ success: boolean; data: PartURLResponse }>(
-          `/api/upload/sessions/${sessionId}/parts/${partNumber}/url`,
-        ),
-      );
       const start = (partNumber - 1) * partSize;
-      const end = Math.min(start + partSize, file.size);
-      const blob = file.slice(start, end);
-      const etag = await putPartWithRetry(
-        urlRes.data.data.url,
-        blob,
-        file.type || "application/octet-stream",
-      );
-      const size = end - start;
-      stored!.parts[partNumber] = { etag, size };
-      completed.add(partNumber);
-      bytesUploaded += size;
-      await saveUploadSession(stored!);
-      report();
-      return { part_number: partNumber, etag };
+      const blob = file.slice(start, start + sizeOf(partNumber));
+      const maxAttempts = 6;
+      let delay = 1000;
+      for (let attempt = 1; ; attempt++) {
+        if (transfers.signal.aborted)
+          throw new DOMException("Aborted", "AbortError");
+        try {
+          const etag = await withTransferSlot(async () => {
+            // URL signée demandée au dernier moment (et à chaque essai) : elle expire.
+            const urlRes = await withApiRetry(() =>
+              api.get<{ success: boolean; data: PartURLResponse }>(
+                `/api/upload/sessions/${sessionId}/parts/${partNumber}/url`,
+              ),
+            );
+            return putPart(
+              urlRes.data.data.url,
+              blob,
+              (loaded) => {
+                inFlight.set(partNumber, loaded);
+                report();
+              },
+              transfers.signal,
+            );
+          });
+          stored!.parts[partNumber] = { etag, size: blob.size };
+          completed.add(partNumber);
+          inFlight.delete(partNumber);
+          confirmedBytes += blob.size;
+          await saveUploadSession(stored!).catch(() => {});
+          report();
+          return;
+        } catch (err) {
+          inFlight.delete(partNumber);
+          if (transfers.signal.aborted || attempt === maxAttempts) throw err;
+          await sleep(delay);
+          delay = Math.min(delay * 2, 30000);
+        }
+      }
     };
+
+    // L'entrée est écrite avant le premier octet pour permettre la reprise.
+    await saveUploadSession(stored).catch(() => {});
 
     let cursor = 0;
     const workers = Array.from(
-      { length: Math.min(MAX_RESUMABLE_PARALLEL_PARTS, pending.length || 1) },
+      { length: Math.min(MAX_RESUMABLE_PARALLEL_PARTS, pending.length) },
       async () => {
         while (cursor < pending.length) {
-          if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-          const idx = cursor++;
-          const partNumber = pending[idx];
-          await uploadOne(partNumber);
+          const partNumber = pending[cursor++];
+          try {
+            await uploadOne(partNumber);
+          } catch (err) {
+            transfers.abort();
+            throw err;
+          }
         }
       },
     );
@@ -275,7 +346,7 @@ export async function putFileResumable(
       ),
     );
 
-    await clearUploadSession(fingerprint);
+    await clearUploadSession(fingerprint).catch(() => {});
 
     const doc: Document = {
       id: completeRes.data.data.document_id,
@@ -300,6 +371,8 @@ export async function putFileResumable(
       await clearUploadSession(fingerprint).catch(() => {});
     }
     throw err;
+  } finally {
+    signal?.removeEventListener("abort", stop);
   }
 }
 

@@ -10,10 +10,22 @@ import { useAuthStore } from "@/store/auth-store";
 import type { Document } from "@/types/documents";
 import { getOfficeEditorConfig } from "@/services/office.service";
 import { downloadDocumentFile } from "@/services/documents.service";
+import { getApiErrorMessage } from "@/lib/api-error";
+import {
+  editHeartbeat,
+  leaveEditSession,
+  leaveEditSessionOnUnload,
+} from "@/services/edit-session.service";
 
 type DocumentOfficeEditorProps = {
   doc: Document;
   onSaved?: () => void;
+  /** Occupe toute la hauteur du conteneur parent (page ou fenêtre d'édition). */
+  fill?: boolean;
+  /** Aperçu en lecture seule : ne rejoint aucune session d'édition et ne verrouille rien. */
+  previewOnly?: boolean;
+  /** Aperçu d'une ancienne version (lecture seule). */
+  versionId?: number;
 };
 
 declare global {
@@ -37,6 +49,9 @@ function absoluteServerUrl(raw: string | undefined): string | null {
 export function DocumentOfficeEditor({
   doc,
   onSaved,
+  fill = false,
+  previewOnly = false,
+  versionId,
 }: DocumentOfficeEditorProps) {
   const { user } = useAuthStore();
   const containerId = `office-editor-${doc.id}`;
@@ -83,7 +98,10 @@ export function DocumentOfficeEditor({
     setCollaboraUrl(null);
     setProvider(null);
     try {
-      const cfg = await getOfficeEditorConfig(doc.id);
+      const cfg = await getOfficeEditorConfig(doc.id, {
+        viewOnly: previewOnly,
+        version: versionId,
+      });
       if (gen !== mountGen.current) return;
       if (!cfg.enabled || !cfg.config) {
         setHint(
@@ -129,11 +147,11 @@ export function DocumentOfficeEditor({
       editorRef.current = new window.DocsAPI.DocEditor(containerId, cfg.config);
     } catch (e: unknown) {
       if (gen !== mountGen.current) return;
-      setError(e instanceof Error ? e.message : "Erreur chargement editeur");
+      setError(getApiErrorMessage(e, "Erreur chargement editeur"));
     } finally {
       if (gen === mountGen.current) setLoading(false);
     }
-  }, [doc.id, containerId]);
+  }, [doc.id, containerId, previewOnly, versionId]);
 
   useEffect(() => {
     void mount();
@@ -143,6 +161,24 @@ export function DocumentOfficeEditor({
       editorRef.current = null;
     };
   }, [mount]);
+
+  // Présence dans la session d'édition : signe de vie toutes les 30 s, sortie à la fermeture.
+  // L'éditeur ouvert en écriture a déjà rejoint la session côté serveur (chargement de la config).
+  const editing = provider === "collabora" && mode === "edit";
+  useEffect(() => {
+    if (!editing) return;
+    const id = doc.id;
+    const beat = window.setInterval(() => void editHeartbeat(id).catch(() => {}), 30_000);
+    const onHide = () => leaveEditSessionOnUnload(id);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.clearInterval(beat);
+      window.removeEventListener("pagehide", onHide);
+      void leaveEditSession(id).catch(() => {});
+      onSaved?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, doc.id]);
 
   useEffect(() => {
     const onFocus = () => onSaved?.();
@@ -162,8 +198,14 @@ export function DocumentOfficeEditor({
         : "Editeur bureautique";
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div className={fill ? "flex h-full min-h-0 flex-col gap-3" : "space-y-3"}>
+      <div
+        className={
+          previewOnly
+            ? "sr-only"
+            : "flex items-center gap-2 text-sm text-muted-foreground"
+        }
+      >
         <FileDoc
           className="h-4 w-4 text-accent-soft-foreground"
           weight="duotone"
@@ -173,7 +215,7 @@ export function DocumentOfficeEditor({
           {mode === "view" && " — lecture seule"}
         </span>
       </div>
-      {!gate.ok && (
+      {!gate.ok && !previewOnly && (
         <p className="rounded-xl border border-border bg-muted px-4 py-3 text-sm text-muted-foreground">
           {gate.reason} Mode lecture seule.
         </p>
@@ -201,7 +243,11 @@ export function DocumentOfficeEditor({
         <iframe
           title={`Collabora — ${doc.titre}`}
           src={collaboraUrl}
-          className="min-h-[32rem] w-full rounded-xl border border-border bg-card"
+          className={
+            fill
+              ? "min-h-0 w-full flex-1 rounded-xl border border-border bg-card"
+              : "min-h-[32rem] w-full rounded-xl border border-border bg-card"
+          }
           allow="clipboard-read; clipboard-write"
         />
       ) : null}

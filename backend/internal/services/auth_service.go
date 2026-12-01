@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"time"
 
 	"archiflow/backend/internal/config"
 	"archiflow/backend/internal/dto"
@@ -26,30 +27,27 @@ type AuthService interface {
 	DisableMFA(userID uint) error
 	UpdateRecoveryCodes(userID uint, encodedCodes string) error
 	GetUserByID(userID uint) (*models.User, error)
-	VerifyMFA(email, code string, meta SessionMeta) (*dto.LoginResponse, error)
+	VerifyMFA(email, code, challenge string, meta SessionMeta) (*dto.LoginResponse, error)
 }
 
 type authService struct {
-	userRepo  repository.UserRepository
-	jwtUtil   *utils.JWTUtil
-	sessions  *SessionService
-	pydioSync *UserPydioSync
-	sftpSync  *UserSftpGoSync
+	userRepo repository.UserRepository
+	jwtUtil  *utils.JWTUtil
+	sessions *SessionService
+	sftpSync *UserSftpGoSync
 }
 
 func NewAuthService(
 	userRepo repository.UserRepository,
 	jwtUtil *utils.JWTUtil,
 	sessions *SessionService,
-	pydioSync *UserPydioSync,
 	sftpSync *UserSftpGoSync,
 ) AuthService {
 	return &authService{
-		userRepo:  userRepo,
-		jwtUtil:   jwtUtil,
-		sessions:  sessions,
-		pydioSync: pydioSync,
-		sftpSync:  sftpSync,
+		userRepo: userRepo,
+		jwtUtil:  jwtUtil,
+		sessions: sessions,
+		sftpSync: sftpSync,
 	}
 }
 
@@ -78,12 +76,6 @@ func (s *authService) Register(req dto.RegisterRequest, meta SessionMeta) (*dto.
 
 	if err := s.userRepo.Create(user); err != nil {
 		return nil, errors.New("failed to create user")
-	}
-	if s.pydioSync != nil {
-		if err := s.pydioSync.ProvisionOnCreate(context.Background(), user, req.Password); err != nil {
-			s.pydioSync.RollbackCreate(context.Background(), user.Email, user.ID)
-			return nil, errors.New("failed to create collaboration account")
-		}
 	}
 	if s.sftpSync != nil {
 		_ = s.sftpSync.ProvisionOnCreate(context.Background(), user, req.Password)
@@ -122,6 +114,7 @@ func (s *authService) Login(req dto.LoginRequest, meta SessionMeta) (*dto.LoginR
 			Token:        dto.PublicTokenResponse{},
 			RefreshToken: "",
 			MFARequired:  true,
+			MFAToken:     NewMFAChallenge(user.ID, user.PasswordHash, time.Now()),
 		}, nil
 	}
 
@@ -139,7 +132,7 @@ func (s *authService) Login(req dto.LoginRequest, meta SessionMeta) (*dto.LoginR
 	}, nil
 }
 
-func (s *authService) VerifyMFA(email, code string, meta SessionMeta) (*dto.LoginResponse, error) {
+func (s *authService) VerifyMFA(email, code, challenge string, meta SessionMeta) (*dto.LoginResponse, error) {
 	user, err := s.userRepo.GetByEmail(email)
 	if err != nil {
 		return nil, errors.New("invalid email or password")
@@ -153,9 +146,21 @@ func (s *authService) VerifyMFA(email, code string, meta SessionMeta) (*dto.Logi
 		return nil, errors.New("MFA not enabled for this account")
 	}
 
+	// Le second facteur ne remplace pas le mot de passe.
+	if !ValidMFAChallenge(challenge, user.ID, user.PasswordHash, time.Now()) {
+		return nil, errors.New("session de connexion expiree : saisissez de nouveau votre mot de passe")
+	}
+
 	mfaService := NewMFAService()
 	if !mfaService.ValidateCode(user.MFASecret, code) {
-		return nil, errors.New("invalid MFA code")
+		// Code de secours à usage unique.
+		remaining, used, err := mfaService.ConsumeRecoveryCode(user.MFARecoveryCodes, code)
+		if err != nil || !used {
+			return nil, errors.New("invalid MFA code")
+		}
+		if err := s.UpdateRecoveryCodes(user.ID, remaining); err != nil {
+			return nil, err
+		}
 	}
 
 	s.userRepo.UpdateLastLogin(user.ID)
@@ -250,12 +255,6 @@ func (s *authService) ChangePassword(userID uint, req dto.ChangePasswordRequest)
 		return errors.New("failed to hash password")
 	}
 
-	if s.pydioSync != nil {
-		if err := s.pydioSync.UpdatePassword(context.Background(), user, req.NewPassword); err != nil {
-			return errors.New("failed to update collaboration password: " + err.Error())
-		}
-	}
-
 	user.PasswordHash = hashedPassword
 	user.MustChangePassword = false
 	if err := s.userRepo.Update(user); err != nil {
@@ -282,7 +281,6 @@ func toUserResponse(user *models.User) dto.UserResponse {
 		SftpMode:           user.SftpMode,
 		IsActive:           user.IsActive,
 		MustChangePassword: user.MustChangePassword,
-		PydioLinked:        user.PydioPasswordEnc != "",
 		LastLoginAt:        user.LastLoginAt,
 		CreatedAt:          user.CreatedAt,
 		Capabilities:       models.CapabilitiesForRole(user.Role),

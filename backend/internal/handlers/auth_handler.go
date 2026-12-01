@@ -84,6 +84,7 @@ func (h *AuthHandler) Login(c echo.Context) error {
 			Message: "MFA required",
 			Data: map[string]any{
 				"mfa_required": true,
+				"mfa_token":    resp.MFAToken,
 			},
 		})
 	}
@@ -239,7 +240,7 @@ func (h *AuthHandler) VerifyMFA(c echo.Context) error {
 		})
 	}
 
-	resp, err := h.authService.VerifyMFA(req.Email, req.Code, sessionMeta(c))
+	resp, err := h.authService.VerifyMFA(req.Email, req.Code, req.MFAToken, sessionMeta(c))
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, dto.ErrorResponse{
 			Success: false,

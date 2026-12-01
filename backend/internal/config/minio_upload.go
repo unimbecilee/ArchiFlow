@@ -109,3 +109,11 @@ func SFTPInboxBucket() string {
 	}
 	return "archiflow-sftp-inbox"
 }
+
+// RemoveObject supprime un objet du stockage.
+func RemoveObject(ctx context.Context, bucket, objectName string) error {
+	if MinioClient == nil {
+		return fmt.Errorf("minio client not initialized")
+	}
+	return MinioClient.RemoveObject(ctx, bucket, objectName, minio.RemoveObjectOptions{})
+}

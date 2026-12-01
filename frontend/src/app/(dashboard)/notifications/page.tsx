@@ -16,6 +16,8 @@ import {
   markAllNotificationsRead,
 } from "@/services/collaboration.service";
 import { useNotifications } from "@/context/notification-context";
+import { toast } from "sonner";
+import { getApiErrorMessage } from "@/lib/api-error";
 
 export default function NotificationsPage() {
   const { openNotification, refresh: refreshCounts } = useNotifications();
@@ -24,12 +26,13 @@ export default function NotificationsPage() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await listNotifications();
       setItems(res.data);
       setUnread(res.unread);
       await refreshCounts();
+    } catch (e: unknown) {
+      toast.error(getApiErrorMessage(e, "Chargement impossible"));
     } finally {
       setLoading(false);
     }
@@ -40,13 +43,21 @@ export default function NotificationsPage() {
   }, [load]);
 
   const handleOpen = async (n: Notification) => {
-    await openNotification(n);
-    await load();
+    try {
+      await openNotification(n);
+      await load();
+    } catch (e: unknown) {
+      toast.error(getApiErrorMessage(e, "Ouverture impossible"));
+    }
   };
 
   const handleReadAll = async () => {
-    await markAllNotificationsRead();
-    await load();
+    try {
+      await markAllNotificationsRead();
+      await load();
+    } catch (e: unknown) {
+      toast.error(getApiErrorMessage(e, "Mise à jour impossible"));
+    }
   };
 
   const groups = groupNotifications(items);

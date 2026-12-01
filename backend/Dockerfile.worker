@@ -17,6 +17,9 @@ FROM jbarlow83/ocrmypdf:v17.10.0
 USER root
 RUN useradd -r -u 10001 -g root app || true
 COPY --from=builder /worker /worker
+# L'image OCR n'embarque pas les autorités de certification : sans elles, tout envoi TLS
+# (e-mails) échoue avec « certificate signed by unknown authority ».
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN chmod +x /worker \
 	&& (test -x /app/.venv/bin/ocrmypdf || test -x /usr/local/bin/ocrmypdf || true)
 

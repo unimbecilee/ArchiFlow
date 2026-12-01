@@ -7,6 +7,8 @@ import type {
   Tag,
 } from "@/types/collaboration";
 import type { Document } from "@/types/documents";
+import { RESUMABLE_UPLOAD_THRESHOLD_BYTES } from "@/lib/upload-limits";
+import { putFileResumable } from "@/services/resumable-upload.service";
 
 export async function getSharedWithMe(): Promise<SharedDocument[]> {
   const res = await api.get<{ success: boolean; documents: SharedDocument[] }>(
@@ -17,7 +19,12 @@ export async function getSharedWithMe(): Promise<SharedDocument[]> {
 
 export async function shareDocument(
   docId: number,
-  payload: { email: string; message?: string; permissions?: string[] },
+  payload: {
+    email: string;
+    message?: string;
+    permissions?: string[];
+    edit_invite?: boolean;
+  },
 ): Promise<void> {
   await api.post(`/api/documents/${docId}/share`, payload);
 }
@@ -29,11 +36,30 @@ export async function getDocument(id: number): Promise<Document> {
   return res.data.data;
 }
 
+export type Discussion = {
+  comments: DocumentComment[];
+  /** L'utilisateur peut écrire dans la discussion. */
+  canComment: boolean;
+  /** Nombre d'autres personnes avec qui le document est partagé. */
+  sharedWith: number;
+};
+
+export async function getDiscussion(docId: number): Promise<Discussion> {
+  const res = await api.get<{
+    success: boolean;
+    comments: DocumentComment[];
+    can_comment?: boolean;
+    shared_with?: number;
+  }>(`/api/documents/${docId}/comments`);
+  return {
+    comments: res.data.comments ?? [],
+    canComment: res.data.can_comment !== false,
+    sharedWith: res.data.shared_with ?? 0,
+  };
+}
+
 export async function listComments(docId: number): Promise<DocumentComment[]> {
-  const res = await api.get<{ success: boolean; comments: DocumentComment[] }>(
-    `/api/documents/${docId}/comments`,
-  );
-  return res.data.comments ?? [];
+  return (await getDiscussion(docId)).comments;
 }
 
 export async function addComment(
@@ -104,15 +130,16 @@ export async function uploadVersion(
   docId: number,
   file: File,
   comment?: string,
-): Promise<DocumentVersion> {
+): Promise<void> {
+  if (file.size > RESUMABLE_UPLOAD_THRESHOLD_BYTES) {
+    // Envoi direct au stockage : aucune limite de taille liée au proxy.
+    await putFileResumable(file, { document_id: docId, description: comment });
+    return;
+  }
   const form = new FormData();
   form.append("file", file);
   if (comment) form.append("comment", comment);
-  const res = await api.post<{ success: boolean; version: DocumentVersion }>(
-    `/api/documents/${docId}/versions`,
-    form,
-  );
-  return res.data.version;
+  await api.post(`/api/documents/${docId}/versions`, form);
 }
 
 export async function getDocumentTags(docId: number): Promise<Tag[]> {
@@ -165,4 +192,15 @@ export async function markNotificationRead(id: number): Promise<void> {
 
 export async function markAllNotificationsRead(): Promise<void> {
   await api.put("/api/notifications/read-all");
+}
+
+/** Crée une nouvelle version courante à partir d'une ancienne (l'historique reste intact). */
+export async function restoreVersion(
+  docId: number,
+  versionId: number,
+): Promise<{ version_number: number }> {
+  const res = await api.post<{ data: { version_number: number } }>(
+    `/api/documents/${docId}/versions/${versionId}/restore`,
+  );
+  return res.data.data;
 }

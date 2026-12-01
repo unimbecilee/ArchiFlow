@@ -24,6 +24,7 @@ import {
   Trash,
   UploadSimple,
   Warning,
+  SidebarSimple,
   X,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -53,6 +54,11 @@ import {
   restoreDocument,
 } from "@/services/documents.service";
 import { pluralFr } from "@/lib/fr";
+import { useConfirm } from "@/components/feedback/confirm-provider";
+import { DocumentActionsMenu } from "@/components/documents/document-actions-menu";
+import { DocumentQuickPreview } from "@/components/documents/document-quick-preview";
+import { FolderActionsMenu } from "@/components/documents/folder-actions-menu";
+import { ExplorerTree } from "@/components/documents/explorer-tree";
 import {
   addFavorite,
   getFavorites,
@@ -111,14 +117,32 @@ export function DocumentsVaultView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const folderId = parseFolderParam(searchParams.get("folder"));
-  const queryClient = useQueryClient();
   const [query, setQuery] = React.useState("");
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [dragging, setDragging] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [folderName, setFolderName] = React.useState("");
   const [creating, setCreating] = React.useState(false);
+  const [previewDoc, setPreviewDoc] = React.useState<Document | null>(null);
   const [favoriteIds, setFavoriteIds] = React.useState<Set<number>>(new Set());
+  const queryClient = useQueryClient();
+  const [treeOpen, setTreeOpen] = React.useState(true);
+  React.useEffect(() => {
+    try {
+      setTreeOpen(window.localStorage.getItem("archiflow.tree") !== "closed");
+    } catch {
+      /* préférence non disponible */
+    }
+  }, []);
+  const toggleTree = () =>
+    setTreeOpen((v) => {
+      try {
+        window.localStorage.setItem("archiflow.tree", v ? "closed" : "open");
+      } catch {
+        /* ignoré */
+      }
+      return !v;
+    });
 
   const foldersQuery = useQuery({
     queryKey: ["vault-folders", folderId],
@@ -218,6 +242,8 @@ export function DocumentsVaultView() {
   }
 
   function refetchAll() {
+    void queryClient.invalidateQueries({ queryKey: ["tree-folders"] });
+    void queryClient.invalidateQueries({ queryKey: ["tree-docs"] });
     void foldersQuery.refetch();
     void docsQuery.refetch();
     void statsQuery.refetch();
@@ -262,45 +288,47 @@ export function DocumentsVaultView() {
     }
   }
 
+  const confirm = useConfirm();
+
   async function removeSelected() {
-    const ids = [...selected]
+    const ids = Array.from(selected)
       .filter((key) => key.startsWith("doc-"))
       .map((key) => Number(key.replace("doc-", "")));
     if (!ids.length) return;
-    const snapshot = documents;
-    queryClient.setQueryData(
-      ["vault-docs", folderId],
-      (prev: { documents: Document[] } | undefined) =>
-        prev
-          ? {
-              ...prev,
-              documents: prev.documents.filter((d) => !ids.includes(d.id)),
-            }
-          : prev,
+    const ok = await confirm({
+      title: "Supprimer la sélection",
+      description: `${pluralFr(ids.length, "document")} à déplacer dans la corbeille.`,
+      confirmLabel: "Supprimer",
+      destructive: true,
+    });
+    if (!ok) return;
+    const results = await Promise.allSettled(ids.map(deleteDocument));
+    const removed = ids.filter((_, i) => results[i].status === "fulfilled");
+    const failure = results.find(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
     );
     setSelected(new Set());
-    try {
-      await Promise.all(ids.map((id) => deleteDocument(id)));
+    if (removed.length) {
       toast.success(
-        `${ids.length} élément${ids.length > 1 ? "s" : ""} déplacé${ids.length > 1 ? "s" : ""} vers la corbeille`,
+        `${pluralFr(removed.length, "document")} dans la corbeille`,
         {
-          description: "Restauration possible 30 jours",
           action: {
             label: "Annuler",
             onClick: () => {
-              void Promise.all(ids.map((id) => restoreDocument(id))).then(() =>
-                refetchAll(),
+              void Promise.allSettled(removed.map(restoreDocument)).then(
+                refetchAll,
               );
             },
           },
         },
       );
-    } catch {
-      queryClient.setQueryData(["vault-docs", folderId], {
-        documents: snapshot,
-      });
-      toast.error("Suppression impossible");
     }
+    if (failure) {
+      toast.error(
+        `${ids.length - removed.length} suppression(s) impossible(s) : ${getApiErrorMessage(failure.reason, "erreur")}`,
+      );
+    }
+    refetchAll();
   }
 
   function toggleSelect(key: string) {
@@ -341,7 +369,16 @@ export function DocumentsVaultView() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto flex max-w-[1500px] items-start gap-5">
+      {treeOpen && (
+        <aside
+          aria-label="Arborescence des dossiers"
+          className="sticky top-[68px] hidden max-h-[calc(100dvh-5rem)] w-72 shrink-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card/90 p-2 shadow-e1 lg:block"
+        >
+          <ExplorerTree currentFolderId={folderId} onSelectFolder={navigateFolder} />
+        </aside>
+      )}
+      <div className="min-w-0 max-w-6xl flex-1 space-y-6">
       <div className="rounded-lg border border-border bg-card/88 px-5 py-5 shadow-e1 backdrop-blur-[6px] sm:px-6 sm:py-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
@@ -394,6 +431,15 @@ export function DocumentsVaultView() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleTree}
+              className="hidden h-9 lg:inline-flex"
+              aria-pressed={treeOpen}
+            >
+              <SidebarSimple /> Arborescence
+            </Button>
             <Button
               variant="soft"
               size="sm"
@@ -516,6 +562,21 @@ export function DocumentsVaultView() {
                             navigateFolder(row.folder.id);
                           else router.push(`/documents/${row.doc.id}`);
                         }}
+                        actions={
+                          row.kind === "folder" ? (
+                            <FolderActionsMenu
+                              folder={row.folder}
+                              onOpen={() => navigateFolder(row.folder.id)}
+                              onChanged={refetchAll}
+                            />
+                          ) : (
+                            <DocumentActionsMenu
+                              doc={row.doc}
+                              onChanged={refetchAll}
+                              onPreview={() => setPreviewDoc(row.doc)}
+                            />
+                          )
+                        }
                         onToggleFav={() =>
                           row.kind === "file" && void toggleFav(row.doc.id)
                         }
@@ -607,12 +668,17 @@ export function DocumentsVaultView() {
         )}
       </AnimatePresence>
 
+      <DocumentQuickPreview
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
+
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Nouveau dossier</DialogTitle>
           </DialogHeader>
-          <div className="flex flex-col gap-2 py-2">
+          <div className="flex flex-col gap-2 px-6 pb-5">
             <Label htmlFor="vaultFolderName">Nom du dossier</Label>
             <Input
               id="vaultFolderName"
@@ -642,6 +708,7 @@ export function DocumentsVaultView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   );
 }
@@ -653,6 +720,7 @@ function VaultRowItem({
   onToggle,
   onOpen,
   onToggleFav,
+  actions,
 }: {
   row: VaultRow;
   index: number;
@@ -660,6 +728,7 @@ function VaultRowItem({
   onToggle: () => void;
   onOpen: () => void;
   onToggleFav: () => void;
+  actions: React.ReactNode;
 }) {
   const fileKind = row.kind === "folder" ? "folder" : row.fileKind;
   const Icon = KIND_ICON[fileKind];
@@ -689,7 +758,7 @@ function VaultRowItem({
           row.kind === "folder" && "invisible",
           checked
             ? "border-primary bg-primary text-primary-foreground"
-            : "border-border bg-card opacity-0 group-hover:opacity-100 hover:border-primary",
+            : "border-border bg-card opacity-60 group-hover:opacity-100 hover:border-primary",
         )}
       >
         {checked && <Check className="h-3 w-3" weight="bold" />}
@@ -762,6 +831,8 @@ function VaultRowItem({
           />
         </button>
       )}
+
+      {actions}
     </motion.li>
   );
 }

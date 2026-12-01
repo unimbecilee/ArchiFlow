@@ -165,6 +165,13 @@ func (s *FolderService) deleteRecursive(id, ownerID uint, isAdmin bool) error {
 	if err != nil {
 		return err
 	}
+	protected, err := repository.NewDocumentRepository(s.repo.GetDB()).CountProtectedInFolders(ids)
+	if err != nil {
+		return err
+	}
+	if protected > 0 {
+		return fmt.Errorf("suppression impossible : %d document(s) en validation ou sous conservation légale", protected)
+	}
 	ordered, err := s.repo.OrderSubtreeByDepthDesc(ids)
 	if err != nil {
 		return err

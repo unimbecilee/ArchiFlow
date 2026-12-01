@@ -5,7 +5,6 @@ import { Clock, ArrowsClockwise } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { DocumentList } from "@/components/documents/document-list";
 import { DocumentQuickPreview } from "@/components/documents/document-quick-preview";
-import { useDocumentOpenAction } from "@/lib/document-crud-actions";
 import type { Document } from "@/types/documents";
 import { PageFrame } from "@/components/layout/page-frame";
 import { PageHeader } from "@/components/layout/page-header";
@@ -25,7 +24,6 @@ export default function DocumentsRecentsPage() {
   } = useDocumentListPage({
     loadFn: getRecentDocuments,
   });
-  const openAction = useDocumentOpenAction();
 
   return (
     <PageFrame>
@@ -60,7 +58,7 @@ export default function DocumentsRecentsPage() {
           <DocumentList
             documents={docs}
             emptyMessage="Aucun document récent"
-            rowActions={[openAction]}
+            onChanged={load}
             storageKey="archiflow-recent-view"
             onQuickPreview={setPreviewDoc}
           />

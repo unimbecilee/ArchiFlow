@@ -4,8 +4,11 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"archiflow/backend/internal/models"
+
+	"github.com/hibiken/asynq"
 )
 
 // EnqueueAfterUpload queues antivirus, OCR (PDF/images) and search index.
@@ -35,6 +38,16 @@ func EnqueueAfterUpload(ctx context.Context, doc *models.Document) {
 		if err == nil {
 			if _, err := Enqueue(ctx, ocr); err != nil && err != ErrNoClient {
 				log.Printf("enqueue ocr: %v", err)
+			}
+		}
+	}
+
+	// Règles d'automatisation : à la création seulement (pas pour une nouvelle version). Le délai
+	// laisse la transaction se valider ; l'évaluation attend le verdict de l'antivirus.
+	if doc.CurrentVersionNumber <= 1 {
+		if t, err := NewAutomationRunTask(SearchIndexPayload{DocumentID: doc.ID}); err == nil {
+			if _, err := EnqueueIn(ctx, 3*time.Second, t, asynq.MaxRetry(12), asynq.Queue("low")); err != nil && err != ErrNoClient {
+				log.Printf("enqueue automation: %v", err)
 			}
 		}
 	}

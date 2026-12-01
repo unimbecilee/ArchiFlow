@@ -1,14 +1,12 @@
 package seed
 
 import (
-	"context"
 	"log"
 	"os"
 	"strings"
 
 	"archiflow/backend/internal/config"
 	"archiflow/backend/internal/models"
-	"archiflow/backend/internal/services"
 	"archiflow/backend/internal/utils"
 
 	"gorm.io/gorm"
@@ -29,7 +27,7 @@ func seedPasswordRequired(envKey string) (string, bool) {
 
 // DefaultAdmin creates the sole bootstrap superadmin if no admin exists.
 // Other roles (manager, validator, archivist, user) are created via the admin UI.
-func DefaultAdmin(db *gorm.DB, pydioSync *services.UserPydioSync) {
+func DefaultAdmin(db *gorm.DB) {
 	var count int64
 	db.Model(&models.User{}).Where("role = ?", "admin").Count(&count)
 	if count > 0 {
@@ -51,7 +49,6 @@ func DefaultAdmin(db *gorm.DB, pydioSync *services.UserPydioSync) {
 			_ = db.Model(&existing).Update("role", "admin").Error
 			log.Printf("✅ Promoted %s to admin (superadmin)", email)
 		}
-		provisionExistingIfNeeded(context.Background(), pydioSync, &existing, password)
 		return
 	}
 
@@ -75,22 +72,7 @@ func DefaultAdmin(db *gorm.DB, pydioSync *services.UserPydioSync) {
 		log.Printf("seed admin: %v", err)
 		return
 	}
-	if pydioSync != nil {
-		if err := pydioSync.ProvisionOnCreate(context.Background(), u, password); err != nil {
-			// Cells optional at first boot — keep ArchiFlow admin even if Pydio is down.
-			log.Printf("seed admin: ArchiFlow OK, Pydio provision deferred: %v", err)
-		}
-	}
 	log.Printf("✅ Default superadmin seeded: %s", email)
-}
-
-func provisionExistingIfNeeded(ctx context.Context, pydioSync *services.UserPydioSync, u *models.User, password string) {
-	if pydioSync == nil || u.PydioPasswordEnc != "" {
-		return
-	}
-	if err := pydioSync.ProvisionOnCreate(ctx, u, password); err != nil {
-		log.Printf("seed pydio provision %s: %v", u.Email, err)
-	}
 }
 
 // BackfillSftpDefaults active SFTP drop pour user/manager encore au zero-value post-migration.
