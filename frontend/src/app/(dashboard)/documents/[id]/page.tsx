@@ -46,6 +46,7 @@ import {
 import { DocumentTextEditor } from "@/components/documents/document-text-editor";
 import { DocumentOfficeEditor } from "@/components/documents/document-office-editor";
 import { EditLockBanner } from "@/components/documents/edit-lock-banner";
+import { DocumentWorkflowHistory } from "@/components/workflows/document-workflow-history";
 import { OfficeEditLauncher } from "@/components/documents/office-edit-launcher";
 import { isOfficeDocument } from "@/lib/office-document";
 import { isPlainTextPreferable } from "@/lib/preview-kind";
@@ -536,6 +537,12 @@ export default function DocumentDetailPage() {
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_min(100%,320px)] xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-6">
           <EditLockBanner docId={docId} />
+          {tab === "workflow" && (
+            <DocumentWorkflowHistory
+              docId={docId}
+              refreshKey={`${doc.status}-${currentVersionNumber}-${validationCtx?.active_instance_status ?? ""}`}
+            />
+          )}
           {showOfficeEditor && (
             <PagePanel
               title="Édition bureautique"

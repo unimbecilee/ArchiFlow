@@ -17,9 +17,9 @@ import { PageHeader } from "@/components/layout/page-header";
 import { PagePanel } from "@/components/layout/page-panel";
 import { ListSkeleton } from "@/components/layout/list-skeleton";
 import { ErrorBanner } from "@/components/layout/error-banner";
-import { WorkflowApprovalTimeline } from "@/components/workflows/workflow-approval-timeline";
+import { WorkflowHistoryList } from "@/components/workflows/workflow-history-list";
+import { getWorkflowHistory, type HistoryEntry } from "@/services/workflow-history.service";
 import { WorkflowDiagram } from "@/components/workflows/workflow-diagram";
-import { WorkflowEventsTimeline } from "@/components/workflows/workflow-events-timeline";
 import { stepsFromProgress } from "@/lib/workflow-diagram-data";
 import { INSTANCE_STATUS_LABELS } from "@/lib/workflow-labels";
 import { getWorkflowInstance } from "@/services/workflows.service";
@@ -56,6 +56,23 @@ function stepIcon(statut: string) {
   return (
     <Clock className="h-4 w-4 text-muted-foreground" weight="regular" aria-hidden />
   );
+}
+
+function InstanceHistory({ instanceId }: { instanceId: number }) {
+  const [rows, setRows] = useState<HistoryEntry[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getWorkflowHistory({ instance_id: instanceId }, 500, 0)
+      .then((r) => alive && setRows(r.rows))
+      .catch(() => alive && setErr("Historique indisponible"));
+    return () => {
+      alive = false;
+    };
+  }, [instanceId]);
+  if (err) return <p className="text-sm text-destructive">{err}</p>;
+  if (!rows) return <ListSkeleton rows={3} />;
+  return <WorkflowHistoryList entries={rows} showDocument={false} />;
 }
 
 export default function WorkflowInstanceDetailPage() {
@@ -238,28 +255,11 @@ export default function WorkflowInstanceDetailPage() {
       )}
 
       <PagePanel
-        title="Historique des decisions"
-        subtitle={`${approvals.length} decision(s) enregistree(s)`}
+        title="Historique"
+        subtitle="Décisions, consultations du document, rappels et étapes : qui a fait quoi et quand"
       >
-        {approvals.length === 0 && finished ? (
-          <p className="text-sm text-muted-foreground">
-            Aucune decision enregistree pour cette instance (cloture sans
-            historique). Les prochaines validations consignent chaque
-            approbation / rejet.
-          </p>
-        ) : (
-          <WorkflowApprovalTimeline approvals={approvals} />
-        )}
+        <InstanceHistory instanceId={instanceId} />
       </PagePanel>
-
-      {(instance.evenements?.length ?? 0) > 0 && (
-        <PagePanel
-          title="Chronologie"
-          subtitle="Étapes enchaînées, rappels, escalades et actions automatiques"
-        >
-          <WorkflowEventsTimeline events={instance.evenements ?? []} />
-        </PagePanel>
-      )}
     </PageFrame>
   );
 }

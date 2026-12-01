@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"encoding/csv"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"archiflow/backend/internal/dto"
@@ -582,4 +584,144 @@ func (h *WorkflowHandler) ListDelegates(c echo.Context) error {
 		})
 	}
 	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": out})
+}
+
+// historyFilterFromQuery lit les filtres de l'historique dans la requête.
+func historyFilterFromQuery(c echo.Context) services.HistoryFilter {
+	num := func(name string) uint {
+		n, err := strconv.ParseUint(strings.TrimSpace(c.QueryParam(name)), 10, 64)
+		if err != nil {
+			return 0
+		}
+		return uint(n)
+	}
+	day := func(name string, endOfDay bool) *time.Time {
+		raw := strings.TrimSpace(c.QueryParam(name))
+		if raw == "" {
+			return nil
+		}
+		t, err := time.ParseInLocation("2006-01-02", raw, time.Local)
+		if err != nil {
+			return nil
+		}
+		if endOfDay {
+			t = t.Add(24*time.Hour - time.Nanosecond)
+		}
+		return &t
+	}
+	return services.HistoryFilter{
+		DocumentID: num("document_id"), InstanceID: num("instance_id"), WorkflowID: num("workflow_id"),
+		ActorID: num("actor_id"), Status: strings.TrimSpace(c.QueryParam("status")),
+		Category: strings.TrimSpace(c.QueryParam("category")), Decision: strings.TrimSpace(c.QueryParam("decision")),
+		Query: strings.TrimSpace(c.QueryParam("q")), From: day("from", false), To: day("to", true),
+	}
+}
+
+// History GET /api/workflows/history
+func (h *WorkflowHandler) History(c echo.Context) error {
+	userID, err := userIDFromContext(c)
+	if err != nil {
+		return err
+	}
+	limit, _ := strconv.Atoi(c.QueryParam("limit"))
+	offset, _ := strconv.Atoi(c.QueryParam("offset"))
+	rows, total, err := h.workflowService.History(userID, roleFromContext(c), historyFilterFromQuery(c), limit, offset)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]any{"success": false, "error": err.Error()})
+	}
+	if rows == nil {
+		rows = []services.HistoryEntry{}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": rows, "total": total})
+}
+
+// DocumentHistory GET /api/documents/:id/workflow-history
+func (h *WorkflowHandler) DocumentHistory(c echo.Context) error {
+	userID, err := userIDFromContext(c)
+	if err != nil {
+		return err
+	}
+	docID, err := parseUintParam(c, "id")
+	if err != nil {
+		return err
+	}
+	f := historyFilterFromQuery(c)
+	f.DocumentID = docID
+	rows, total, err := h.workflowService.History(userID, roleFromContext(c), f, 200, 0)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]any{"success": false, "error": err.Error()})
+	}
+	if rows == nil {
+		rows = []services.HistoryEntry{}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"success": true, "data": rows, "total": total})
+}
+
+var historyLabels = map[string]string{
+	models.WorkflowEventStarted: "Validation lancée", models.WorkflowEventStepStarted: "Étape activée",
+	models.WorkflowEventStepSkipped: "Étape ignorée", models.WorkflowEventDecision: "Décision",
+	models.WorkflowEventDelegated: "Décision par délégation", models.WorkflowEventReminder: "Rappel envoyé",
+	models.WorkflowEventEscalated: "Escalade", models.WorkflowEventReturned: "Renvoyé pour correction",
+	models.WorkflowEventResubmitted: "Validation reprise", models.WorkflowEventCancelled: "Validation annulée",
+	models.WorkflowEventFinished: "Validation terminée", models.WorkflowEventAutoAction: "Action automatique",
+	"CONSULTATION": "Document consulté",
+}
+
+var historyDecisionLabels = map[string]string{
+	models.ApprovalDecisionApprove: "Approuvé", models.ApprovalDecisionReject: "Rejeté", models.ApprovalDecisionReturn: "Renvoyé pour correction",
+}
+
+// csvCell neutralise l'injection de formules tableur (=, +, -, @) dans une cellule exportée.
+func csvCell(s string) string {
+	if s != "" && strings.ContainsAny(s[:1], "=+-@\t\r") {
+		return "'" + s
+	}
+	return s
+}
+
+// HistoryExport GET /api/workflows/history/export — CSV (séparateur « ; », UTF-8 avec BOM pour Excel).
+func (h *WorkflowHandler) HistoryExport(c echo.Context) error {
+	userID, err := userIDFromContext(c)
+	if err != nil {
+		return err
+	}
+	rows, err := h.workflowService.HistoryAll(userID, roleFromContext(c), historyFilterFromQuery(c))
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]any{"success": false, "error": err.Error()})
+	}
+	c.Response().Header().Set("Content-Type", "text/csv; charset=utf-8")
+	c.Response().Header().Set("Content-Disposition", `attachment; filename="historique-workflows.csv"`)
+	c.Response().WriteHeader(http.StatusOK)
+	w := csv.NewWriter(c.Response())
+	w.Comma = ';'
+	_, _ = c.Response().Write([]byte("\xef\xbb\xbf"))
+	_ = w.Write([]string{"Date", "Action", "Décision", "Par", "E-mail", "Pour le compte de", "Document", "Version validée", "Circuit", "Étape", "Tour", "Commentaire", "Détail", "Consultation", "Empreinte SHA-256", "Automatique"})
+	for _, e := range rows {
+		label := historyLabels[e.Type]
+		if label == "" {
+			label = e.Type
+		}
+		by, mail, behalf := "", "", ""
+		if e.Actor != nil {
+			by, mail = e.Actor.Name, e.Actor.Email
+		}
+		if e.OnBehalfOf != nil {
+			behalf = e.OnBehalfOf.Name
+		}
+		ver := ""
+		if e.DocumentVersion > 0 {
+			ver = strconv.Itoa(e.DocumentVersion)
+		}
+		auto := "non"
+		if e.Auto {
+			auto = "oui"
+		}
+		_ = w.Write([]string{
+			e.At.Local().Format("2006-01-02 15:04:05"), csvCell(label), csvCell(historyDecisionLabels[e.Decision]),
+			csvCell(by), csvCell(mail), csvCell(behalf), csvCell(e.DocumentTitle), ver, csvCell(e.WorkflowName),
+			csvCell(e.StepName), strconv.Itoa(e.Round), csvCell(e.Comment), csvCell(e.Detail), e.ConsultedKind, e.ContentSHA256, auto,
+		})
+	}
+	w.Flush()
+	return nil
 }
