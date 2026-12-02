@@ -48,7 +48,7 @@ function stepIcon(statut: string) {
     return (
       <Clock
         className="h-4 w-4 text-warning-soft-foreground"
-        weight="duotone"
+        weight="regular"
         aria-hidden
       />
     );
@@ -146,7 +146,7 @@ export default function WorkflowInstanceDetailPage() {
         eyebrow="Workflow"
         title={instance.document_titre || `Document #${instance.document_id}`}
         description={`${instance.workflow_nom || "Workflow"} · ${statusLabel(statut)}`}
-        icon={<GitBranch className="h-6 w-6" weight="duotone" />}
+        icon={<GitBranch className="h-6 w-6" weight="regular" />}
         actions={
           <Button asChild className="gap-1.5">
             <Link href={`/documents/${instance.document_id}`}>

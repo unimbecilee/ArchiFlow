@@ -208,7 +208,7 @@ export function DocumentOfficeEditor({
       >
         <FileDoc
           className="h-4 w-4 text-accent-soft-foreground"
-          weight="duotone"
+          weight="regular"
         />
         <span>
           {label} (Word / Excel / PowerPoint)

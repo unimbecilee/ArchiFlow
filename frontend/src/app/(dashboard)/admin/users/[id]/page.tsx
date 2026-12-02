@@ -160,7 +160,7 @@ export default function AdminUserDetailPage() {
         eyebrow="Administration"
         title={detail ? detail.email : "Utilisateur"}
         description="Fiche utilisateur et actions admin"
-        icon={<ShieldCheck className="h-6 w-6" weight="duotone" />}
+        icon={<ShieldCheck className="h-6 w-6" weight="regular" />}
         actions={
           <Button variant="outline" size="sm" asChild className="gap-1.5">
             <Link href="/admin/users">

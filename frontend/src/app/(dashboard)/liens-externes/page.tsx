@@ -198,7 +198,7 @@ export default function LiensExternesPage() {
       <PageHeader
         title="Liens externes"
         description="Partagez un document ou recevez des fichiers avec des personnes sans compte."
-        icon={<LinkSimple className="h-5 w-5" weight="duotone" />}
+        icon={<LinkSimple className="h-5 w-5" weight="regular" />}
         actions={
           <Button
             size="sm"
@@ -278,7 +278,7 @@ export default function LiensExternesPage() {
             <EmptyState
               title="Aucun lien de partage"
               description="Ouvrez le menu d'un document puis « Lien externe »."
-              icon={<LinkSimple className="h-6 w-6" weight="duotone" />}
+              icon={<LinkSimple className="h-6 w-6" weight="regular" />}
             />
           )
         ) : requests.data?.length ? (
@@ -322,7 +322,7 @@ export default function LiensExternesPage() {
           <EmptyState
             title="Aucune demande de dépôt"
             description="Demandez des fichiers à un partenaire sans lui créer de compte."
-            icon={<Tray className="h-6 w-6" weight="duotone" />}
+            icon={<Tray className="h-6 w-6" weight="regular" />}
           />
         )}
       </PagePanel>

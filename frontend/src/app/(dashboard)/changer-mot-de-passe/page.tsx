@@ -64,7 +64,7 @@ export default function ChangerMotDePassePage() {
         <Card>
           <CardHeader className="text-center pb-2">
             <div className="mx-auto inline-flex rounded-2xl bg-accent-soft p-3 text-accent-soft-foreground">
-              <Key className="h-6 w-6" weight="duotone" />
+              <Key className="h-6 w-6" weight="regular" />
             </div>
             <CardTitle className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
               Definissez votre mot de passe

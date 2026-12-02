@@ -262,7 +262,7 @@ function ImporterForm() {
       <PageHeader
         title="Importer"
         description="Déposez des fichiers ou des dossiers — tous formats acceptés."
-        icon={<UploadSimple className="h-5 w-5" weight="duotone" />}
+        icon={<UploadSimple className="h-5 w-5" weight="regular" />}
         actions={
           <Button variant="outline" size="sm" asChild className="gap-1.5">
             <Link href={backHref}>
@@ -296,7 +296,7 @@ function ImporterForm() {
           >
             <div className="flex flex-col items-center gap-3 text-center">
               <div className="icon-well h-12 w-12">
-                <UploadSimple className="h-6 w-6" weight="duotone" />
+                <UploadSimple className="h-6 w-6" weight="regular" />
               </div>
               <div>
                 <p className="text-sm font-medium text-foreground">

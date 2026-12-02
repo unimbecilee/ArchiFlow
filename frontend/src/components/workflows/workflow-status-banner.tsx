@@ -31,7 +31,7 @@ export function WorkflowStatusBanner({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex gap-3">
             <span className="rounded-xl bg-warning-soft p-2 text-warning-soft-foreground">
-              <Warning className="h-5 w-5" weight="duotone" />
+              <Warning className="h-5 w-5" weight="regular" />
             </span>
             <div>
               <p className="font-semibold text-warning-soft-foreground">
@@ -97,7 +97,7 @@ export function WorkflowStatusBanner({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex gap-3">
           <span className="rounded-xl bg-warning-soft p-2 text-warning-soft-foreground">
-            <Warning className="h-5 w-5" weight="duotone" />
+            <Warning className="h-5 w-5" weight="regular" />
           </span>
           <div>
             <p className="font-semibold text-warning-soft-foreground">

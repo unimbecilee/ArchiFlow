@@ -49,7 +49,7 @@ export default function RecherchePage() {
       <PageHeader
         title="Recherche"
         description="Titre, nom de fichier et contenu indexé — y compris les documents partagés."
-        icon={<MagnifyingGlass className="h-5 w-5" weight="duotone" />}
+        icon={<MagnifyingGlass className="h-5 w-5" weight="regular" />}
       />
 
       <PagePanel title="Requête" subtitle="Minimum 2 caractères">

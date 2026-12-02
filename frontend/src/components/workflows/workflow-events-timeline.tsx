@@ -48,7 +48,7 @@ export function WorkflowEventsTimeline({ events }: { events: WorkflowEventRecord
         return (
           <li key={e.id} className="relative">
             <span className="absolute -left-[1.85rem] flex h-6 w-6 items-center justify-center rounded-full bg-card ring-1 ring-border">
-              <IconCmp className="h-3.5 w-3.5 text-muted-foreground" weight="duotone" />
+              <IconCmp className="h-3.5 w-3.5 text-muted-foreground" weight="regular" />
             </span>
             <p className="text-sm font-medium text-foreground">
               {EVENT_LABELS[e.type] ?? e.type}

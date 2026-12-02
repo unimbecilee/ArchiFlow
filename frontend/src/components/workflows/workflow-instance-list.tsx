@@ -74,7 +74,7 @@ export function WorkflowInstanceList({
           emptyDescription ||
           "Les demandes de validation apparaitront ici lorsqu'elles seront disponibles."
         }
-        icon={<GitBranch className="h-6 w-6" weight="duotone" />}
+        icon={<GitBranch className="h-6 w-6" weight="regular" />}
       />
     );
   }

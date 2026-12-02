@@ -31,11 +31,11 @@ export function UploadRouteBanner({ files }: UploadRouteBannerProps) {
         <div className="flex gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-accent-soft-foreground">
             {stats.sftpGoEnabled ? (
-              <Path className="h-5 w-5" weight="duotone" />
+              <Path className="h-5 w-5" weight="regular" />
             ) : stats.mpuCount > 0 ? (
-              <CloudArrowUp className="h-5 w-5" weight="duotone" />
+              <CloudArrowUp className="h-5 w-5" weight="regular" />
             ) : (
-              <HardDrives className="h-5 w-5" weight="duotone" />
+              <HardDrives className="h-5 w-5" weight="regular" />
             )}
           </span>
           <div className="min-w-0">

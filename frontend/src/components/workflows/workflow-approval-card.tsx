@@ -224,7 +224,7 @@ export function WorkflowApprovalCard({ item, onRefresh }: Props) {
             <div className="flex items-center gap-2 text-sm font-medium text-foreground">
               <Eye
                 className="h-4 w-4 text-accent-soft-foreground"
-                weight="duotone"
+                weight="regular"
               />
               Vérification avant décision
             </div>

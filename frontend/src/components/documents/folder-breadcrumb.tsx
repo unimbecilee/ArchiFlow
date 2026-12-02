@@ -26,7 +26,7 @@ export function FolderBreadcrumb({
             : ""
         }`}
       >
-        <House className="h-4 w-4" weight="duotone" />
+        <House className="h-4 w-4" weight="regular" />
         Racine
       </Link>
       {items.map((item) => (

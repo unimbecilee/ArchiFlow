@@ -57,7 +57,7 @@ function decisionMeta(decision: string) {
     icon: (
       <Clock
         className="h-[1.125rem] w-[1.125rem] text-muted-foreground"
-        weight="duotone"
+        weight="regular"
       />
     ),
     ring: "ring-border bg-muted",

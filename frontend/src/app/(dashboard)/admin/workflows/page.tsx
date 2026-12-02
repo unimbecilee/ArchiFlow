@@ -147,7 +147,7 @@ export default function AdminWorkflowsPage() {
         eyebrow="Administration"
         title="Workflows"
         description="Definitions, activation et etapes — workflows systeme partiellement verrouilles"
-        icon={<TreeStructure className="h-6 w-6" weight="duotone" />}
+        icon={<TreeStructure className="h-6 w-6" weight="regular" />}
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => load()}>

@@ -44,9 +44,9 @@ export function ThemeToggle({
         )}
       >
         {mounted && isDark ? (
-          <Sun className="h-[18px] w-[18px]" weight="duotone" />
+          <Sun className="h-[18px] w-[18px]" weight="regular" />
         ) : (
-          <Moon className="h-[18px] w-[18px]" weight="duotone" />
+          <Moon className="h-[18px] w-[18px]" weight="regular" />
         )}
       </button>
     );
@@ -84,7 +84,7 @@ export function ThemeToggle({
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <Icon className="h-3.5 w-3.5" weight="duotone" aria-hidden="true" />
+            <Icon className="h-3.5 w-3.5" weight="regular" aria-hidden="true" />
             <span className="hidden sm:inline">{label}</span>
           </button>
         );

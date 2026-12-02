@@ -108,7 +108,7 @@ export default function HistoriqueWorkflowsPage() {
         eyebrow="Workflows"
         title="Historique"
         description="Tout ce qui s'est passé dans les circuits de validation : qui a fait quoi, quand, avec les commentaires et les preuves."
-        icon={<ClockCounterClockwise className="h-6 w-6" weight="duotone" />}
+        icon={<ClockCounterClockwise className="h-6 w-6" weight="regular" />}
         actions={
           <Button variant="outline" className="gap-1.5" onClick={() => void doExport()} disabled={exporting || total === 0}>
             <DownloadSimple className="h-4 w-4" />

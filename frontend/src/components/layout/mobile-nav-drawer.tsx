@@ -1,6 +1,7 @@
 "use client";
 
-import { Archive, List, X } from "@phosphor-icons/react";
+import { List, X } from "@phosphor-icons/react";
+import { Logo } from "@/components/brand/logo";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArchiFlowSidebarNav } from "./archiflow-sidebar-nav";
 import { SidebarProfileCard } from "./sidebar-profile-card";
@@ -54,14 +55,7 @@ export function MobileNavMenuPanel({
             >
               <X className="h-5 w-5" />
             </button>
-            <div className="flex items-center gap-2.5 px-5 py-5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sidebar-brand text-sidebar-active-foreground shadow-e1">
-                <Archive className="h-5 w-5" weight="bold" />
-              </div>
-              <span className="text-sm font-semibold text-sidebar-foreground">
-                ArchiFlow
-              </span>
-            </div>
+            <Logo tone="sidebar" className="px-5 py-5" />
             <div className="flex-1 overflow-y-auto px-3 pb-4">
               <ArchiFlowSidebarNav
                 indicatorId="mobile"

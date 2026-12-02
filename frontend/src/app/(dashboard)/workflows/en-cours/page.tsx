@@ -37,7 +37,7 @@ export default function EnCoursPage() {
         eyebrow="Workflows"
         title="En cours"
         description="Suivez l'avancement de vos demandes de validation actives."
-        icon={<ListBullets className="h-6 w-6" weight="duotone" />}
+        icon={<ListBullets className="h-6 w-6" weight="regular" />}
       />
       {loading ? (
         <ListSkeleton rows={3} />

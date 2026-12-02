@@ -60,7 +60,7 @@ export default function TerminesPage() {
         eyebrow="Workflows"
         title="Termines"
         description="Workflows que vous avez lances ou valides. Filtrez par statut ou consultez vos decisions."
-        icon={<Archive className="h-6 w-6" weight="duotone" />}
+        icon={<Archive className="h-6 w-6" weight="regular" />}
       />
 
       <PagePanel title="Filtres" subtitle="Parcourir les instances cloturees">

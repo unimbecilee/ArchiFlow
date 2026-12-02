@@ -33,7 +33,7 @@ export function NotificationItem({
         }`}
       >
         <span className={`mt-0.5 rounded-xl p-2.5 ${meta.iconBg}`}>
-          <Icon className="h-4 w-4" weight="duotone" />
+          <Icon className="h-4 w-4" weight="regular" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">

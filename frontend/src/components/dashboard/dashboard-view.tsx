@@ -201,7 +201,7 @@ export function DashboardView({
                         : "bg-accent-soft text-accent-soft-foreground ring-accent/30",
                     )}
                   >
-                    <m.icon className="h-4.5 w-4.5" weight="duotone" />
+                    <m.icon className="h-4.5 w-4.5" weight="regular" />
                   </span>
                   <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-subtle-foreground transition-colors group-hover:text-muted-foreground" />
                 </div>
@@ -260,7 +260,7 @@ export function DashboardView({
             <Card className="min-h-[240px] max-h-[300px]">
               <CardContent className="flex flex-col items-center justify-center h-full p-8 text-center">
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-accent-soft-foreground ring-1 ring-accent/30">
-                  <FolderOpen className="h-7 w-7" weight="duotone" />
+                  <FolderOpen className="h-7 w-7" weight="regular" />
                 </div>
                 <h3 className="mt-3 text-sm font-semibold text-foreground">
                   Aucun élément
@@ -394,7 +394,7 @@ export function DashboardView({
                         >
                           <FileText
                             className="h-4 w-4 text-muted-foreground"
-                            weight="duotone"
+                            weight="regular"
                           />
                           {doc.titre}
                         </Link>
@@ -468,7 +468,7 @@ export function DashboardView({
                   >
                     <action.icon
                       className="h-4.5 w-4.5 shrink-0"
-                      weight="duotone"
+                      weight="regular"
                     />
                     <span className="font-medium">{action.label}</span>
                   </Link>

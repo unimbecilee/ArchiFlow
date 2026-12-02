@@ -49,7 +49,7 @@ export default function DocumentsPartagesPage() {
       <PageHeader
         title="Documents partagés"
         description="Fichiers que d’autres personnes ont partagés avec vous."
-        icon={<ShareNetwork className="h-5 w-5" weight="duotone" />}
+        icon={<ShareNetwork className="h-5 w-5" weight="regular" />}
         badge={
           unreadShares > 0 ? (
             <span className="rounded-full bg-info-soft px-2 py-0.5 text-xs font-medium text-info-soft-foreground ring-1 ring-info/20">
@@ -84,7 +84,7 @@ export default function DocumentsPartagesPage() {
           <EmptyState
             title="Aucun partage pour le moment"
             description="Lorsqu’un collègue partagera un document, il apparaîtra ici."
-            icon={<ShareNetwork className="h-6 w-6" weight="duotone" />}
+            icon={<ShareNetwork className="h-6 w-6" weight="regular" />}
           />
         ) : (
           <CrudDataView
@@ -110,7 +110,7 @@ export default function DocumentsPartagesPage() {
                 cell: (doc) => (
                   <div className="flex min-w-0 items-start gap-3">
                     <span className="icon-well h-9 w-9">
-                      <FileText className="h-4 w-4" weight="duotone" />
+                      <FileText className="h-4 w-4" weight="regular" />
                     </span>
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">
@@ -138,7 +138,7 @@ export default function DocumentsPartagesPage() {
             renderGridCard={(doc) => (
               <div className="space-y-2">
                 <span className="icon-well">
-                  <FileText className="h-5 w-5" weight="duotone" />
+                  <FileText className="h-5 w-5" weight="regular" />
                 </span>
                 <p className="font-medium text-foreground">{doc.titre}</p>
                 <p className="text-xs text-muted-foreground">

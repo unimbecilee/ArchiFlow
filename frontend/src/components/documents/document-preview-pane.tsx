@@ -302,10 +302,10 @@ function FallbackDownload({
       {storageMissing ? (
         <WarningCircle
           className="h-10 w-10 text-destructive"
-          weight="duotone"
+          weight="regular"
         />
       ) : (
-        <FileText className="h-10 w-10 text-muted-foreground" weight="duotone" />
+        <FileText className="h-10 w-10 text-muted-foreground" weight="regular" />
       )}
       <p className="max-w-sm text-sm text-muted-foreground">{hint}</p>
       {!storageMissing && (

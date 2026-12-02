@@ -1,4 +1,4 @@
-import { Archive } from "@phosphor-icons/react/dist/ssr";
+import { Logo } from "@/components/brand/logo";
 
 /** Cadre des pages accessibles sans compte. */
 export function PublicCard({
@@ -15,12 +15,7 @@ export function PublicCard({
   return (
     <main className="flex min-h-[100dvh] items-center justify-center bg-background px-4 py-10">
       <div className={wide ? "w-full max-w-3xl" : "w-full max-w-md"}>
-        <div className="mb-5 flex items-center justify-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Archive className="h-5 w-5" weight="bold" />
-          </span>
-          <p className="text-sm font-semibold text-foreground">ArchiFlow</p>
-        </div>
+        <Logo className="mb-5 justify-center" />
         <div className="rounded-2xl border border-border bg-card p-6 shadow-e2 sm:p-8">
           <h1 className="break-words text-xl font-semibold tracking-tight text-foreground">
             {title}

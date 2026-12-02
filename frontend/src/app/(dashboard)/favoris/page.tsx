@@ -32,7 +32,7 @@ export default function FavorisPage() {
       <PageHeader
         title="Favoris"
         description="Documents que vous avez marqués pour y revenir vite."
-        icon={<Star className="h-5 w-5" weight="duotone" />}
+        icon={<Star className="h-5 w-5" weight="regular" />}
         actions={
           <Button
             variant="outline"

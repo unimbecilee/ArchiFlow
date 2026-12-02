@@ -239,7 +239,7 @@ export default function AdminUsersPage() {
         eyebrow="Administration"
         title="Utilisateurs"
         description="Annuaire, fiche detail et synchronisation ArchiFlow +"
-        icon={<ShieldCheck className="h-6 w-6" weight="duotone" />}
+        icon={<ShieldCheck className="h-6 w-6" weight="regular" />}
         actions={
           <>
             <Button

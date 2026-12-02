@@ -53,7 +53,7 @@ export default function WorkflowsPage() {
         eyebrow="Workflows"
         title="Vue d'ensemble"
         description="Pilotez les circuits de validation documentaire et consultez les definitions actives."
-        icon={<GitBranch className="h-6 w-6" weight="duotone" />}
+        icon={<GitBranch className="h-6 w-6" weight="regular" />}
       />
 
       <section className="grid gap-4 md:grid-cols-[2fr_1fr_1fr]">
@@ -75,7 +75,7 @@ export default function WorkflowsPage() {
               className="group surface-card surface-card-interactive flex h-full flex-col justify-between p-6"
             >
               <span className="icon-well">
-                <item.icon className="h-5 w-5" weight="duotone" />
+                <item.icon className="h-5 w-5" weight="regular" />
               </span>
               <div className="mt-8 space-y-2">
                 <p className="text-lg font-semibold tracking-tight">

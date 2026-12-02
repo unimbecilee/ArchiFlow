@@ -30,7 +30,7 @@ export default function DocumentsRecentsPage() {
       <PageHeader
         title="Documents récents"
         description="Fichiers ouverts ou modifiés récemment."
-        icon={<Clock className="h-5 w-5" weight="duotone" />}
+        icon={<Clock className="h-5 w-5" weight="regular" />}
         actions={
           <Button
             variant="outline"

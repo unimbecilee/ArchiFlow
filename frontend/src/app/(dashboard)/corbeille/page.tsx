@@ -115,7 +115,7 @@ export default function CorbeillePage() {
       <PageHeader
         title="Corbeille"
         description="Documents supprimés, récupérables avant purge définitive."
-        icon={<Trash className="h-5 w-5" weight="duotone" />}
+        icon={<Trash className="h-5 w-5" weight="regular" />}
         actions={
           <Button
             variant="outline"

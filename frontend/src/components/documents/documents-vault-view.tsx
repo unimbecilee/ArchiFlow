@@ -466,7 +466,7 @@ export function DocumentsVaultView() {
             href="/workflows/approbations"
             className="flex items-center gap-2 rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-sm text-warning-soft-foreground hover:bg-warning-soft/80"
           >
-            <Warning className="h-4 w-4 shrink-0" weight="duotone" />
+            <Warning className="h-4 w-4 shrink-0" weight="regular" />
             <span className="font-medium">
               {pluralFr(
                 pending,
@@ -775,7 +775,7 @@ function VaultRowItem({
             FILE_KIND_STYLE[fileKind],
           )}
         >
-          <Icon className="h-4 w-4" weight="duotone" />
+          <Icon className="h-4 w-4" weight="regular" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

@@ -146,7 +146,7 @@ export default function DelegationsPage() {
       <PageHeader
         title="Délégations"
         description="Confiez vos validations à un collègue pendant une absence. Il décide à votre place, la décision est tracée « par délégation » et la séparation des tâches s'applique aux deux personnes."
-        icon={<UserSwitch className="h-5 w-5" weight="duotone" />}
+        icon={<UserSwitch className="h-5 w-5" weight="regular" />}
       />
       {error && <ErrorBanner message={error} />}
 
@@ -200,7 +200,7 @@ export default function DelegationsPage() {
               <EmptyState
                 title="Aucune délégation donnée"
                 description="Vos validations ne sont déléguées à personne."
-                icon={<UserSwitch className="h-6 w-6" weight="duotone" />}
+                icon={<UserSwitch className="h-6 w-6" weight="regular" />}
               />
             ) : (
               <ul className="space-y-3">{given.map(row)}</ul>

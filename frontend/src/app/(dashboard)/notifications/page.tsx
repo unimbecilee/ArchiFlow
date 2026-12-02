@@ -68,7 +68,7 @@ export default function NotificationsPage() {
         eyebrow="Activite"
         title="Notifications"
         description="Alertes workflows, partages et commentaires en temps reel."
-        icon={<Bell className="h-6 w-6" weight="duotone" />}
+        icon={<Bell className="h-6 w-6" weight="regular" />}
         badge={
           unread > 0 ? (
             <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-medium text-accent-soft-foreground">
@@ -112,7 +112,7 @@ export default function NotificationsPage() {
           <EmptyState
             title="Aucune notification"
             description="Les evenements importants s'afficheront ici des qu'ils seront emis."
-            icon={<Bell className="h-6 w-6" weight="duotone" />}
+            icon={<Bell className="h-6 w-6" weight="regular" />}
           />
         ) : (
           <div className="space-y-8">

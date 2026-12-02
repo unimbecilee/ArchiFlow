@@ -40,7 +40,7 @@ export function DocumentCrudView({
       <EmptyState
         title={emptyMessage}
         description={emptyDescription}
-        icon={<FileText className="h-6 w-6" weight="duotone" />}
+        icon={<FileText className="h-6 w-6" weight="regular" />}
       />
     );
   }
@@ -74,7 +74,7 @@ export function DocumentCrudView({
           cell: (doc) => (
             <div className="flex min-w-0 items-start gap-3">
               <span className="icon-well h-9 w-9">
-                <FileText className="h-4 w-4" weight="duotone" />
+                <FileText className="h-4 w-4" weight="regular" />
               </span>
               <div className="min-w-0">
                 <Link
@@ -106,7 +106,7 @@ export function DocumentCrudView({
       renderGridCard={(doc) => (
         <div className="space-y-2">
           <span className="icon-well">
-            <FileText className="h-5 w-5" weight="duotone" />
+            <FileText className="h-5 w-5" weight="regular" />
           </span>
           <Link
             href={`/documents/${doc.id}`}

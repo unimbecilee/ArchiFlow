@@ -30,7 +30,7 @@ export default function ParametresSecuritePage() {
             </div>
             <Link href="/changer-mot-de-passe">
               <Button className="gap-1.5">
-                <Key className="h-4 w-4" weight="duotone" />
+                <Key className="h-4 w-4" weight="regular" />
                 Modifier
               </Button>
             </Link>

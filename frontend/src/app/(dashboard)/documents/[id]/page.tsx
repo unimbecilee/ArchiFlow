@@ -421,7 +421,7 @@ export default function DocumentDetailPage() {
             </p>
             <div className="mt-1.5 flex flex-wrap items-start gap-3">
               <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-soft-foreground ring-1 ring-primary/30 sm:flex">
-                <FileArchive className="h-5 w-5" weight="duotone" />
+                <FileArchive className="h-5 w-5" weight="regular" />
               </span>
               <h1 className="min-w-0 flex-1 break-words text-[20px] font-semibold leading-tight tracking-tight text-foreground sm:text-[22px]">
                 {doc.titre}
@@ -620,7 +620,7 @@ export default function DocumentDetailPage() {
             >
               <div className="flex min-h-[min(52dvh,520px)] flex-col items-center justify-center gap-4 rounded-lg border border-dashed border-border/50 bg-muted/40 px-6 py-12 text-center">
                 <span className="rounded-2xl bg-primary/10 p-4 text-primary">
-                  <FileArchive className="h-10 w-10" weight="duotone" />
+                  <FileArchive className="h-10 w-10" weight="regular" />
                 </span>
                 <div className="max-w-md space-y-1">
                   <p className="text-sm font-medium text-foreground">

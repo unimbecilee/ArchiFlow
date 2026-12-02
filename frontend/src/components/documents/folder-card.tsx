@@ -38,7 +38,7 @@ export function FolderCard({
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
       >
         <span className="icon-well h-10 w-10">
-          <FolderOpen className="h-5 w-5" weight="duotone" />
+          <FolderOpen className="h-5 w-5" weight="regular" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{folder.name}</p>

@@ -59,7 +59,7 @@ function tone(statut?: string, ignoree?: boolean) {
   if (ignoree || statut === "IGNOREE")
     return {
       box: "border-dashed border-border bg-muted/30 opacity-70",
-      icon: <Funnel className="h-4 w-4 text-muted-foreground" weight="duotone" />,
+      icon: <Funnel className="h-4 w-4 text-muted-foreground" weight="regular" />,
     };
   switch (statut) {
     case "APPROUVE":
@@ -88,7 +88,7 @@ function tone(statut?: string, ignoree?: boolean) {
         icon: (
           <Clock
             className="h-4 w-4 text-warning-soft-foreground"
-            weight="duotone"
+            weight="regular"
           />
         ),
       };
@@ -142,7 +142,7 @@ export function WorkflowDiagram({
     <div className={cn("space-y-3", className)}>
       <ol className="flex flex-col items-stretch gap-1 md:flex-row md:flex-wrap md:items-center">
         <li className="flex items-center gap-2 rounded-2xl border border-border bg-muted/40 px-3 py-2 text-sm font-medium text-foreground">
-          <FlagPennant className="h-4 w-4 text-muted-foreground" weight="duotone" />
+          <FlagPennant className="h-4 w-4 text-muted-foreground" weight="regular" />
           Demande
         </li>
 
@@ -227,7 +227,7 @@ export function WorkflowDiagram({
             endTone,
           )}
         >
-          <FlagCheckered className="h-4 w-4 text-muted-foreground" weight="duotone" />
+          <FlagCheckered className="h-4 w-4 text-muted-foreground" weight="regular" />
           <span>
             Approuvé
             {onApproved === "ARCHIVE" && (

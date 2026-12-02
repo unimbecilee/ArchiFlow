@@ -18,7 +18,7 @@ export function PlaceholderPage({
         eyebrow="ArchiFlow"
         title={title}
         description="Ecran prevu — logique metier a porter depuis esag_ged."
-        icon={<Wrench className="h-6 w-6" weight="duotone" />}
+        icon={<Wrench className="h-6 w-6" weight="regular" />}
       />
       <PagePanel title={phase} subtitle="Implementation a venir">
         <p className="text-sm leading-relaxed text-muted-foreground">

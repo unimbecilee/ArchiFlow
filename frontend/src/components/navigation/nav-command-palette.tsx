@@ -184,7 +184,7 @@ export function NavCommandPalette({
         <DialogHeader className="border-b border-border bg-card px-5 pb-3 pt-5 text-left">
           <div className="flex items-center gap-2.5">
             <span className="icon-well h-8 w-8">
-              <MagnifyingGlass className="h-4 w-4" weight="duotone" />
+              <MagnifyingGlass className="h-4 w-4" weight="regular" />
             </span>
             <DialogTitle className="text-[15px] font-semibold text-foreground">
               Rechercher
@@ -287,7 +287,7 @@ export function NavCommandPalette({
                       >
                         <MagnifyingGlass
                           className="h-3.5 w-3.5"
-                          weight="duotone"
+                          weight="regular"
                         />
                       </span>
                       <span className="min-w-0 flex-1">
@@ -333,7 +333,7 @@ export function NavCommandPalette({
                       onClick={() => activate(row)}
                     >
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-card text-muted-foreground shadow-e1 ring-1 ring-border">
-                        <FileText className="h-4 w-4" weight="duotone" />
+                        <FileText className="h-4 w-4" weight="regular" />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium leading-tight">

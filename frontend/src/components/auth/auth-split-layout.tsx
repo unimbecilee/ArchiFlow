@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive } from "@phosphor-icons/react";
+import { Logo } from "@/components/brand/logo";
 import type { Icon } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import { HeroDecor, PanelDecor } from "@/components/backgrounds";
@@ -39,12 +39,7 @@ export function AuthSplitLayout({
       >
         <HeroDecor />
         <div className="relative z-10">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <Archive className="h-5 w-5" weight="bold" />
-            </div>
-            <p className="text-sm font-semibold tracking-tight">ArchiFlow</p>
-          </div>
+          <Logo tone="inverse" size={40} />
           <h1 className="mt-10 max-w-lg text-4xl font-semibold tracking-tight text-white">
             {heroTitle}
           </h1>
@@ -64,9 +59,9 @@ export function AuthSplitLayout({
                 damping: 20,
                 delay: Math.min(i * 0.05, 0.3),
               }}
-              className="rounded-xl border border-white/10 bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-sm"
+              className="rounded-xl border border-white/10 bg-white/[0.04] p-4"
             >
-              <item.icon className="h-5 w-5 text-primary" weight="duotone" />
+              <item.icon className="h-5 w-5 text-[#34d3a4]" weight="regular" />
               <p className="mt-3 text-sm font-medium text-white">
                 {item.title}
               </p>
@@ -85,9 +80,7 @@ export function AuthSplitLayout({
           transition={{ type: "spring", stiffness: 100, damping: 20 }}
         >
           <div className="mb-6 lg:hidden">
-            <p className="text-xs font-medium text-muted-foreground">
-              ArchiFlow
-            </p>
+            <Logo size={32} />
             <h1 className="mt-2 text-xl font-semibold tracking-tight text-foreground">
               {title}
             </h1>

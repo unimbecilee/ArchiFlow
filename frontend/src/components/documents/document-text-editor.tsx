@@ -105,7 +105,7 @@ export function DocumentTextEditor({
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <PencilSimple
           className="h-4 w-4 text-accent-soft-foreground"
-          weight="duotone"
+          weight="regular"
         />
         <span>
           Edition en ligne — enregistrer cree une nouvelle version

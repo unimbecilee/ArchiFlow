@@ -30,7 +30,7 @@ export function EmptyState({
       )}
     >
       <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-accent-soft text-accent-soft-foreground ring-1 ring-primary/30">
-        {icon ?? <FolderOpen className="h-7 w-7" weight="duotone" />}
+        {icon ?? <FolderOpen className="h-7 w-7" weight="regular" />}
       </div>
       <h3 className="mt-3 text-sm font-semibold text-foreground">{title}</h3>
       <p className="mt-1 max-w-sm text-sm text-muted-foreground">

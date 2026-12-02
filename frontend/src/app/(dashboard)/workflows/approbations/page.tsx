@@ -44,7 +44,7 @@ export default function ApprobationsPage() {
       <PageHeader
         title="Approbations"
         description="Circuits en attente de votre décision."
-        icon={<CheckCircle className="h-5 w-5" weight="duotone" />}
+        icon={<CheckCircle className="h-5 w-5" weight="regular" />}
         actions={
           <div className="flex gap-2">
             <Button
